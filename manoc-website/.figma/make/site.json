@@ -1,0 +1,10 @@
+{
+  "description": "Admin dashboard for managing customized apparel and merchandise orders, inventory, and customer quotations with DTF printing capabilities.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

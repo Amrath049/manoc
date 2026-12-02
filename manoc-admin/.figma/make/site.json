@@ -1,0 +1,10 @@
+{
+  "description": "Shop stylish T-shirts, pants, mouse pads, and mugs, or upload your own artwork for custom DTF printing.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
