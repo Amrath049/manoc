@@ -1,0 +1,10 @@
+packages:
+  - "manoc-website"
+  - "manoc-admin"
+  - "manoc-backend"
+
+onlyBuiltDependencies:
+  - "@prisma/client"
+  - "@prisma/engines"
+  - "esbuild"
+  - "prisma"

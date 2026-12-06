@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ConfirmDialog } from "./components/ui";
+import { ApiError, apiRequest } from "./lib/api";
 
 const input =
   "h-10 w-full rounded-md border border-border bg-white px-3 text-xs outline-none focus:border-primary focus:ring-2 focus:ring-indigo-100";
@@ -957,22 +958,114 @@ function Contact() {
   );
 }
 function Categories() {
+  const [items, setItems] = useState<Array<{ id: string; name: string; isActive: boolean }>>([]);
+  const [newName, setNewName] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
+  const [error, setError] = useState("");
+
+  async function load() {
+    try {
+      const res = await apiRequest<Array<{ id: string; name: string; isActive: boolean }>>(
+        "/admin/categories",
+      );
+      setItems(res.data);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to load categories");
+    }
+  }
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  async function addCategory() {
+    if (!newName.trim()) return;
+    setError("");
+    try {
+      await apiRequest("/admin/categories", {
+        method: "POST",
+        body: JSON.stringify({ name: newName.trim(), sortOrder: items.length + 1 }),
+      });
+      setNewName("");
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to create category");
+    }
+  }
+
+  async function saveCategory(id: string, payload: { name?: string; isActive?: boolean }) {
+    setError("");
+    try {
+      await apiRequest(`/admin/categories/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
+      setEditingId(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to update category");
+    }
+  }
+
   return (
-    <div className="max-w-2xl space-y-2">
-      {["T-Shirts", "Pants", "Mouse Pads", "Coffee Mugs"].map((item, i) => (
-        <div key={item} className="flex items-center gap-3 rounded-md border border-border p-3">
+    <div className="max-w-2xl space-y-3">
+      {error && <div className="text-xs font-medium text-danger">{error}</div>}
+      {items.map((item, i) => (
+        <div key={item.id} className="flex items-center gap-3 rounded-md border border-border p-3">
           <span className="grid size-7 place-items-center rounded bg-slate-100 text-[10px]">
             {i + 1}
           </span>
-          <b className="flex-1 text-xs">{item}</b>
-          <span className="text-[10px] font-semibold text-success">Active</span>
-          <button className="text-xs font-semibold text-primary">Edit</button>
+          {editingId === item.id ? (
+            <input
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+              className="h-8 flex-1 rounded border border-border px-2 text-xs"
+            />
+          ) : (
+            <b className="flex-1 text-xs">{item.name}</b>
+          )}
+          <button
+            onClick={() => void saveCategory(item.id, { isActive: !item.isActive })}
+            className={`text-[10px] font-semibold ${item.isActive ? "text-success" : "text-muted"}`}
+          >
+            {item.isActive ? "Active" : "Inactive"}
+          </button>
+          {editingId === item.id ? (
+            <button
+              onClick={() => void saveCategory(item.id, { name: editName })}
+              className="text-xs font-semibold text-primary"
+            >
+              Save
+            </button>
+          ) : (
+            <button
+              onClick={() => {
+                setEditingId(item.id);
+                setEditName(item.name);
+              }}
+              className="text-xs font-semibold text-primary"
+            >
+              Edit
+            </button>
+          )}
         </div>
       ))}
-      <button className="mt-3 flex items-center gap-1 text-xs font-semibold text-primary">
-        <Icon name="plus" />
-        Add category
-      </button>
+      <div className="flex gap-2 pt-2">
+        <input
+          value={newName}
+          onChange={(e) => setNewName(e.target.value)}
+          placeholder="New category name..."
+          className={`${input} max-w-xs`}
+        />
+        <button
+          onClick={() => void addCategory()}
+          className="flex items-center gap-1 rounded-md bg-primary px-4 text-xs font-semibold text-white"
+        >
+          <Icon name="plus" />
+          Add category
+        </button>
+      </div>
     </div>
   );
 }

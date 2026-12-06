@@ -1,0 +1,233 @@
+export enum UserRole {
+  ADMIN = 'ADMIN',
+  CUSTOMER = 'CUSTOMER',
+}
+
+export enum AdminSubRole {
+  OWNER = 'OWNER',
+  SALES = 'SALES',
+  PRODUCTION = 'PRODUCTION',
+  SUPPORT = 'SUPPORT',
+}
+
+export enum FileCategory {
+  PRODUCT_IMAGE = 'PRODUCT_IMAGE',
+  DESIGN_ARTWORK = 'DESIGN_ARTWORK',
+  DESIGN_PREVIEW = 'DESIGN_PREVIEW',
+  CUSTOMER_ARTWORK = 'CUSTOMER_ARTWORK',
+  CUSTOMIZATION_PREVIEW = 'CUSTOMIZATION_PREVIEW',
+  MESSAGE_ATTACHMENT = 'MESSAGE_ATTACHMENT',
+}
+
+export enum FileVisibility {
+  PUBLIC = 'PUBLIC',
+  PRIVATE = 'PRIVATE',
+}
+
+export enum UploadStatus {
+  PENDING = 'PENDING',
+  UPLOADED = 'UPLOADED',
+  FAILED = 'FAILED',
+  DELETED = 'DELETED',
+}
+
+export enum ProductStatus {
+  DRAFT = 'DRAFT',
+  ACTIVE = 'ACTIVE',
+  INACTIVE = 'INACTIVE',
+  ARCHIVED = 'ARCHIVED',
+}
+
+export enum AttributeDisplayType {
+  TEXT = 'TEXT',
+  COLOR_SWATCH = 'COLOR_SWATCH',
+  MATERIAL = 'MATERIAL',
+  SIZE = 'SIZE',
+}
+
+export enum PrintingMethod {
+  DTF = 'DTF',
+  SCREEN_PRINT = 'SCREEN_PRINT',
+  SUBLIMATION = 'SUBLIMATION',
+  EMBROIDERY = 'EMBROIDERY',
+}
+
+export enum PrintSide {
+  FRONT = 'FRONT',
+  BACK = 'BACK',
+  LEFT = 'LEFT',
+  RIGHT = 'RIGHT',
+  WRAP = 'WRAP',
+  TOP = 'TOP',
+}
+
+export enum MeasurementUnit {
+  MM = 'MM',
+  CM = 'CM',
+  PERCENT = 'PERCENT',
+}
+
+export enum DesignStatus {
+  DRAFT = 'DRAFT',
+  ACTIVE = 'ACTIVE',
+  INACTIVE = 'INACTIVE',
+  ARCHIVED = 'ARCHIVED',
+}
+
+export enum PricingScope {
+  GLOBAL = 'GLOBAL',
+  CATEGORY = 'CATEGORY',
+  PRODUCT = 'PRODUCT',
+}
+
+export enum AdjustmentType {
+  FIXED_PER_UNIT = 'FIXED_PER_UNIT',
+  FIXED_FLAT = 'FIXED_FLAT',
+  PERCENTAGE = 'PERCENTAGE',
+}
+
+export enum PricingConditionType {
+  VARIANT = 'VARIANT',
+  ATTRIBUTE_VALUE = 'ATTRIBUTE_VALUE',
+  PRINT_SIZE = 'PRINT_SIZE',
+  PRINTING_METHOD = 'PRINTING_METHOD',
+  DESIGN_COUNT_MIN = 'DESIGN_COUNT_MIN',
+  DESIGN_COUNT_MAX = 'DESIGN_COUNT_MAX',
+  QUANTITY_MIN = 'QUANTITY_MIN',
+  QUANTITY_MAX = 'QUANTITY_MAX',
+}
+
+export enum ConditionOperator {
+  EQ = 'EQ',
+  IN = 'IN',
+  GTE = 'GTE',
+  LTE = 'LTE',
+}
+
+export enum CartCustomizationType {
+  NONE = 'NONE',
+  PREDEFINED_DESIGN = 'PREDEFINED_DESIGN',
+}
+
+export enum EnquiryType {
+  CUSTOM_DESIGN = 'CUSTOM_DESIGN',
+  BULK = 'BULK',
+  GENERAL = 'GENERAL',
+}
+
+export enum EnquiryStatus {
+  SUBMITTED = 'SUBMITTED',
+  UNDER_REVIEW = 'UNDER_REVIEW',
+  NEEDS_INFORMATION = 'NEEDS_INFORMATION',
+  QUOTATION_SENT = 'QUOTATION_SENT',
+  ACCEPTED = 'ACCEPTED',
+  REJECTED = 'REJECTED',
+  CONVERTED = 'CONVERTED',
+  CANCELLED = 'CANCELLED',
+}
+
+export enum ArtworkReviewStatus {
+  PENDING = 'PENDING',
+  APPROVED = 'APPROVED',
+  REVISION_REQUESTED = 'REVISION_REQUESTED',
+}
+
+export enum QuotationStatus {
+  DRAFT = 'DRAFT',
+  SENT = 'SENT',
+  ACCEPTED = 'ACCEPTED',
+  REJECTED = 'REJECTED',
+  EXPIRED = 'EXPIRED',
+  SUPERSEDED = 'SUPERSEDED',
+}
+
+export enum OrderSource {
+  DIRECT_CHECKOUT = 'DIRECT_CHECKOUT',
+  QUOTATION = 'QUOTATION',
+}
+
+export enum OrderStatus {
+  PENDING = 'PENDING',
+  CONFIRMED = 'CONFIRMED',
+  PROCESSING = 'PROCESSING',
+  SHIPPED = 'SHIPPED',
+  DELIVERED = 'DELIVERED',
+  CANCELLED = 'CANCELLED',
+  RETURNED = 'RETURNED',
+}
+
+export enum PaymentStatus {
+  PENDING = 'PENDING',
+  PAID = 'PAID',
+  FAILED = 'FAILED',
+  REFUNDED = 'REFUNDED',
+}
+
+export enum FulfillmentStatus {
+  UNFULFILLED = 'UNFULFILLED',
+  IN_PRODUCTION = 'IN_PRODUCTION',
+  READY_TO_SHIP = 'READY_TO_SHIP',
+  PARTIALLY_SHIPPED = 'PARTIALLY_SHIPPED',
+  SHIPPED = 'SHIPPED',
+  DELIVERED = 'DELIVERED',
+  CANCELLED = 'CANCELLED',
+}
+
+export enum PaymentMethod {
+  COD = 'COD',
+  UPI = 'UPI',
+  CARD = 'CARD',
+  NETBANKING = 'NETBANKING',
+}
+
+export enum PaymentProvider {
+  MANUAL_COD = 'MANUAL_COD',
+  RAZORPAY = 'RAZORPAY',
+  STRIPE = 'STRIPE',
+  CASHFREE = 'CASHFREE',
+}
+
+export enum InventoryMovementType {
+  INITIAL_STOCK = 'INITIAL_STOCK',
+  STOCK_ADDITION = 'STOCK_ADDITION',
+  STOCK_REDUCTION = 'STOCK_REDUCTION',
+  ORDER_RESERVATION = 'ORDER_RESERVATION',
+  ORDER_CANCELLATION_RELEASE = 'ORDER_CANCELLATION_RELEASE',
+  FULFILLMENT_DEDUCTION = 'FULFILLMENT_DEDUCTION',
+  MANUAL_CORRECTION = 'MANUAL_CORRECTION',
+}
+
+export enum ProductionStatus {
+  QUEUED = 'QUEUED',
+  DESIGN_REVIEW = 'DESIGN_REVIEW',
+  READY_FOR_PRINT = 'READY_FOR_PRINT',
+  PRINTING = 'PRINTING',
+  QUALITY_CHECK = 'QUALITY_CHECK',
+  COMPLETED = 'COMPLETED',
+}
+
+export enum ProductionPriority {
+  NORMAL = 'NORMAL',
+  HIGH = 'HIGH',
+}
+
+export enum ShipmentStatus {
+  READY_TO_SHIP = 'READY_TO_SHIP',
+  SHIPPED = 'SHIPPED',
+  IN_TRANSIT = 'IN_TRANSIT',
+  OUT_FOR_DELIVERY = 'OUT_FOR_DELIVERY',
+  DELIVERED = 'DELIVERED',
+  DELAYED = 'DELAYED',
+  RETURNED = 'RETURNED',
+}
+
+export enum ConversationStatus {
+  OPEN = 'OPEN',
+  CLOSED = 'CLOSED',
+}
+
+export enum MessageType {
+  TEXT = 'TEXT',
+  SYSTEM = 'SYSTEM',
+  ATTACHMENT = 'ATTACHMENT',
+}

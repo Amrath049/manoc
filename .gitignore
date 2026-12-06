@@ -1,0 +1,16 @@
+node_modules/
+dist/
+build/
+.cache/
+.vite/
+*.tsbuildinfo
+logs/
+*.log
+*-debug.log*
+.env
+.env.*
+!.env.example
+coverage/
+.local-uploads/
+.DS_Store
+Thumbs.db

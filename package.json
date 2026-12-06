@@ -1,0 +1,20 @@
+{
+  "name": "manoc-monorepo",
+  "private": true,
+  "version": "1.0.0",
+  "packageManager": "pnpm@10.31.0",
+  "scripts": {
+    "dev:backend": "pnpm --filter @manoc/backend start:dev",
+    "dev:website": "pnpm --filter @manoc/website dev",
+    "dev:admin": "pnpm --filter @manoc/admin dev",
+    "build": "pnpm -r build",
+    "build:backend": "pnpm --filter @manoc/backend build",
+    "build:website": "pnpm --filter @manoc/website build",
+    "build:admin": "pnpm --filter @manoc/admin build",
+    "test:backend": "pnpm --filter @manoc/backend test",
+    "test:backend:e2e": "pnpm --filter @manoc/backend test:e2e",
+    "prisma:generate": "pnpm --filter @manoc/backend prisma:generate",
+    "prisma:migrate": "pnpm --filter @manoc/backend prisma:migrate",
+    "prisma:seed": "pnpm --filter @manoc/backend prisma:seed"
+  }
+}
