@@ -11,6 +11,8 @@ const ProductVariantsPage = lazy(() =>
   import("./ProductVariantsPage").then((module) => ({ default: module.ProductVariantsPage })),
 );
 
+//test
+
 const ProductFormPage = lazy(() =>
   import("./AdminPages").then((module) => ({ default: module.ProductFormPage })),
 );
