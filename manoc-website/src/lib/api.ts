@@ -64,7 +64,10 @@ async function refreshSession(): Promise<AuthTokens | null> {
         body: JSON.stringify({ refreshToken: current.refreshToken }),
       });
       if (!response.ok) {
-        setStoredTokens(null);
+        if (response.status === 401 || response.status === 403) {
+          setStoredTokens(null);
+          window.dispatchEvent(new Event('manoc-auth-cleared'));
+        }
         return null;
       }
       const payload = (await response.json()) as ApiEnvelope<{

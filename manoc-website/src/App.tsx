@@ -1,6 +1,10 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useId, useRef, useState } from 'react';
 import { ServerEnquiriesWorkspace } from './components/ServerEnquiriesWorkspace';
 import { AuthProvider, useCustomerAuth } from './context/AuthContext';
+
+const ThreeShirtViewer = lazy(() =>
+  import('./components/ThreeShirtViewer').then((m) => ({ default: m.ThreeShirtViewer })),
+);
 import { ApiError, apiRequest } from './lib/api';
 import {
   CustomerEnquiryDetail,
@@ -71,7 +75,7 @@ function Icon({ name, className = '' }: { name: IconName; className?: string }) 
 function Photo({ src, alt, className = '' }: { src: string; alt: string; className?: string }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [src]);
-  return failed ? <div className={`flex items-center justify-center bg-[#e7e3dc] ${className}`}><svg viewBox="0 0 200 200" role="img" aria-label={alt} className="h-3/5 w-3/5 text-[#777066]"><path d="m65 35-40 30 25 35 20-12v80h60V88l20 12 25-35-40-30-20 12H85Z" fill="currentColor" /><path d="M85 35q15 30 30 0" fill="none" stroke="#e7e3dc" strokeWidth="4" /></svg></div> : <img src={src} alt={alt} className={className} onError={() => setFailed(true)} />;
+  return !src || failed ? <div className={`flex items-center justify-center bg-[#e7e3dc] ${className}`}><svg viewBox="0 0 200 200" role="img" aria-label={alt} className="h-3/5 w-3/5 text-[#777066]"><path d="m65 35-40 30 25 35 20-12v80h60V88l20 12 25-35-40-30-20 12H85Z" fill="currentColor" /><path d="M85 35q15 30 30 0" fill="none" stroke="#e7e3dc" strokeWidth="4" /></svg></div> : <img src={src} alt={alt} className={className} onError={() => setFailed(true)} />;
 }
 type Product = UiProduct;
 type DesignSelection = { id: string; name: string; artwork: string; product: string; colour: string; material: string; placements: string[]; breakdown?: PricingCalculationResult['breakdownLines'] };
@@ -123,7 +127,7 @@ function mapServerCartToBagItems(cart: ServerCart): BagItem[] {
       qty: item.quantity,
       size: sizeAttr,
       color: attrs || item.sku,
-      image: item.primaryImage || firstPlacement?.designArtworkUrl || '/images/manoc-campaign.png',
+      image: item.primaryImage || firstPlacement?.designArtworkUrl || '',
       maxQty: Math.max(1, item.availableStock),
       isAvailable: item.isAvailable,
       productId: item.productId,
@@ -138,7 +142,7 @@ function mapServerCartToBagItems(cart: ServerCart): BagItem[] {
         ? {
             id: firstPlacement.designSlug,
             name: firstPlacement.designName,
-            artwork: firstPlacement.designArtworkUrl || '/designs/field-notes.svg',
+            artwork: firstPlacement.designArtworkUrl || '',
             product: item.productName,
             colour: attrs,
             material: '',
@@ -199,14 +203,14 @@ function mapServerOrderToUiOrder(so: ServerOrder): Order {
         qty: it.quantity,
         size: sizeAttr,
         color: attrs || it.variantSkuSnapshot,
-        image: it.imageUrl || '/images/manoc-campaign.png',
+        image: it.imageUrl || '',
         productId: it.productId ?? undefined,
         variantId: it.variantId ?? undefined,
         design: firstPl
           ? {
               id: firstPl.designId,
               name: firstPl.designName,
-              artwork: '/designs/field-notes.svg',
+              artwork: '',
               product: it.productNameSnapshot,
               colour: attrs,
               material: '',
@@ -241,7 +245,7 @@ function mapSavedAddressToUi(a: SavedAddressRecord, fallbackEmail = ''): Custome
   };
 }
 const blankCustomer: Customer = { name: '', email: '', mobile: '', signedIn: false, addresses: [], newsletter: false, updates: true };
-const sampleAddress: Address = { name: 'Aarav Mehta', mobile: '9876543210', email: 'aarav@example.com', address: '24, Studio Apartments, 12th Main Road', city: 'Bengaluru', state: 'Karnataka', pin: '560038', landmark: 'Near the community park' };
+const blankAddress: Address = { name: '', mobile: '', email: '', address: '', city: '', state: '', pin: '', landmark: '' };
 const accountPages: Page[] = ['Profile', 'Addresses', 'My Orders', 'My Enquiries', 'Account Settings'];
 const policyPages: Page[] = ['Shipping Policy', 'Return and Refund Policy', 'Privacy Policy', 'Terms and Conditions'];
 const orderStages = ['Order Placed', 'Confirmed', 'In Production', 'Ready for Dispatch', 'Shipped', 'Delivered'];
@@ -291,7 +295,7 @@ function CustomDetails({ enquiry, showQuote = false }: { enquiry: CustomEnquiry;
 function CartLine({ item, update, remove, productList = [] }: { item: BagItem; update?: (qty: number) => void; remove?: () => void; productList?: Product[] }) {
   const fallbackProduct = productList.find(p => p.name === item.name);
   return <article className="flex min-w-0 gap-4 border-b border-stone-200 py-6 md:gap-6">
-    <Photo src={item.image || (fallbackProduct ? productPhoto(fallbackProduct, 400) : '/images/manoc-campaign.png')} alt={item.name} className="h-32 w-24 shrink-0 bg-stone-200 object-cover md:h-40 md:w-32" />
+    <Photo src={item.image || (fallbackProduct ? productPhoto(fallbackProduct, 400) : '')} alt={item.name} className="h-32 w-24 shrink-0 bg-stone-200 object-cover md:h-40 md:w-32" />
     <div className="min-w-0 flex-1"><div className="flex flex-wrap justify-between gap-2"><h3 className="text-base font-medium tracking-tight">{item.name}</h3><span className="text-sm font-medium">{money(lineTotal(item))}</span></div><p className="mt-2 text-sm leading-6 text-stone-600">{item.custom ? `${item.custom.colour} · ${item.custom.material} · Custom artwork` : item.color}<br />{item.custom ? `${item.qty} pieces · accepted quotation` : `Size: ${item.size} · ${money(item.price)} each`}</p>
       {item.custom && <CustomDetails enquiry={item.custom} showQuote />}
       {item.design && <div className="mt-3 flex gap-3 border-l border-stone-300 pl-3"><Photo src={item.design.artwork} alt={item.design.name} className="h-16 w-12 shrink-0 object-contain" /><div className="text-xs leading-6 text-stone-600"><p className="font-medium text-stone-800">MANOC design · {item.design.name}</p><p>{item.design.placements.join(' · ')}</p><a href={`#design-preview/${item.design.id}`} className="inline-flex min-h-11 items-center underline">View original design</a></div></div>}
@@ -330,16 +334,50 @@ function CheckoutForm({
   codMaxOrderValue?: number;
   isAuthenticated?: boolean;
 }) {
+  const pickAddress = (a?: Partial<Address> | null): Address => ({
+    name: typeof a?.name === 'string' ? a.name : '',
+    mobile: typeof a?.mobile === 'string' ? a.mobile : '',
+    email: typeof a?.email === 'string' ? a.email : '',
+    address: typeof a?.address === 'string' ? a.address : '',
+    city: typeof a?.city === 'string' ? a.city : '',
+    state: typeof a?.state === 'string' ? a.state : '',
+    pin: typeof a?.pin === 'string' ? a.pin : '',
+    landmark: typeof a?.landmark === 'string' ? a.landmark : '',
+  });
   const [selectedAddressId, setSelectedAddressId] = useState<string>('');
   const [saveAddress, setSaveAddress] = useState(true);
-  const [address, setAddress] = useState<Address>(() =>
-    addressOnly
-      ? initialAddress || sampleAddress
-      : localRead(
-          'manoc-checkout-draft',
-          initialAddress || { name: '', mobile: '', email: '', address: '', city: '', state: '', pin: '', landmark: '' },
-        ),
-  );
+  const [address, setAddress] = useState<Address>(() => {
+    if (addressOnly) return pickAddress(initialAddress || blankAddress);
+    const draft = localRead<Partial<Address>>('manoc-checkout-draft', {});
+    return {
+      name: draft.name || initialAddress?.name || '',
+      mobile: draft.mobile || initialAddress?.mobile || '',
+      email: draft.email || initialAddress?.email || '',
+      address: draft.address || initialAddress?.address || '',
+      city: draft.city || initialAddress?.city || '',
+      state: draft.state || initialAddress?.state || '',
+      pin: draft.pin || initialAddress?.pin || '',
+      landmark: draft.landmark || initialAddress?.landmark || '',
+    };
+  });
+  useEffect(() => {
+    if (addressOnly || !initialAddress) return;
+    setAddress((prev) => ({
+      ...prev,
+      name: prev.name || initialAddress.name || '',
+      email: prev.email || initialAddress.email || '',
+      mobile: prev.mobile || initialAddress.mobile || '',
+    }));
+  }, [addressOnly, initialAddress?.name, initialAddress?.email, initialAddress?.mobile]);
+  useEffect(() => {
+    if (!addressOnly && savedAddresses.length > 0 && !selectedAddressId && !address.address.trim()) {
+      const preferred = savedAddresses.find((a) => a.isDefault) ?? savedAddresses[0];
+      if (preferred?.id) {
+        setSelectedAddressId(preferred.id);
+        setAddress(pickAddress(preferred));
+      }
+    }
+  }, [addressOnly, savedAddresses]);
   useEffect(() => {
     if (!addressOnly) {
       try {
@@ -366,43 +404,76 @@ function CheckoutForm({
   const orderTotals = cartTotals(items, shippingConfig);
   const overCodLimit = !addressOnly && orderTotals.total > codMaxOrderValue;
 
-  function submit(event: React.FormEvent) {
+  async function submit(event: React.FormEvent) {
     event.preventDefault();
+    const cleaned: Address = {
+      name: (address.name ?? '').trim(),
+      mobile: (address.mobile ?? '').trim(),
+      email: (address.email ?? '').trim(),
+      address: (address.address ?? '').trim(),
+      city: (address.city ?? '').trim(),
+      state: (address.state ?? '').trim(),
+      pin: (address.pin ?? '').trim(),
+      landmark: (address.landmark ?? '').trim(),
+    };
     const next: typeof errors = {};
-    if (address.name.trim().length < 2) next.name = 'Enter your full name (at least 2 characters).';
-    if (!/^(?:91)?[6-9]\d{9}$/.test(address.mobile.replace(/\D/g, ''))) next.mobile = 'Enter a valid 10-digit Indian mobile number.';
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address.email.trim())) next.email = 'Enter a valid email address.';
-    if (address.address.trim().length < 5) next.address = 'Include your house / flat, street and area (at least 5 characters).';
-    for (const key of ['city', 'state'] as const) if (address[key].trim().length < 2 || !/[a-z]/i.test(address[key])) next[key] = `Enter a valid ${key}.`;
-    if (!/^[1-9]\d{5}$/.test(address.pin.trim())) next.pin = 'Enter a valid 6-digit Indian PIN code.';
+    if (cleaned.name.length < 2) next.name = 'Enter your full name (at least 2 characters).';
+    if (!/^(?:91)?[6-9]\d{9}$/.test(cleaned.mobile.replace(/\D/g, ''))) next.mobile = 'Enter a valid 10-digit Indian mobile number.';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned.email)) next.email = 'Enter a valid email address.';
+    if (cleaned.address.length < 5) next.address = 'Include your house / flat, street and area (at least 5 characters).';
+    for (const key of ['city', 'state'] as const) if (cleaned[key].length < 2 || !/[a-z]/i.test(cleaned[key])) next[key] = `Enter a valid ${key}.`;
+    if (!/^[1-9]\d{5}$/.test(cleaned.pin)) next.pin = 'Enter a valid 6-digit Indian PIN code.';
     setErrors(next);
-    setFormError(consent || addressOnly ? '' : 'Please confirm your Cash on Delivery order details.');
+    const missingSummary = Object.keys(next).map((k) => fields.find((f) => f.key === k)?.title || k).join(', ');
+    setFormError(
+      Object.keys(next).length
+        ? `Please complete valid delivery details: ${missingSummary}.`
+        : consent || addressOnly
+          ? ''
+          : 'Please confirm your Cash on Delivery order details.',
+    );
     if (Object.keys(next).length || (!consent && !addressOnly) || overCodLimit) {
-      requestAnimationFrame(() => errorRef.current?.focus());
+      requestAnimationFrame(() => {
+        errorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        errorRef.current?.focus({ preventScroll: true });
+      });
       return;
     }
-    void placeOrder(
-      Object.fromEntries(Object.entries(address).map(([k, v]) => [k, v.trim()])) as Address,
-      {
+    try {
+      await placeOrder(cleaned, {
         selectedAddressId: selectedAddressId || undefined,
         saveAddress: !selectedAddressId && saveAddress && isAuthenticated,
-      },
-    );
+      });
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to submit order. Please try again.');
+    }
   }
   return <div className={`grid items-start gap-10 ${addressOnly ? '' : 'lg:grid-cols-[1.15fr_0.85fr] lg:gap-16'}`}>
-    <form noValidate onSubmit={submit} className="min-w-0"><h2 className="text-2xl tracking-tight">{addressOnly ? 'A place for your everyday.' : 'Your details, then you’re all set.'}</h2><p className="mt-3 text-sm leading-7 text-stone-600">Delivery address: India. Fields marked * are required.</p>
-      {!addressOnly && savedAddresses.length > 0 && <label className="mt-5 block text-sm">Use a saved address<select value={selectedAddressId} onChange={e => { const val = e.target.value; setSelectedAddressId(val); const chosen = savedAddresses.find(a => a.id === val); if (chosen) { setAddress(chosen); setErrors({}); } }} className={fieldStyle}><option value="">Enter a new address or pick saved…</option>{savedAddresses.map(a => <option key={a.id} value={a.id}>{a.label} · {a.address}, {a.city}</option>)}</select></label>}
+    <form noValidate onSubmit={(e) => void submit(e)} className="min-w-0"><h2 className="text-2xl tracking-tight">{addressOnly ? 'A place for your everyday.' : 'Your details, then you’re all set.'}</h2><p className="mt-3 text-sm leading-7 text-stone-600">Delivery address: India. Fields marked * are required.</p>
+      {!addressOnly && savedAddresses.length > 0 && <label className="mt-5 block text-sm">Use a saved address<select value={selectedAddressId} onChange={e => { const val = e.target.value; setSelectedAddressId(val); const chosen = savedAddresses.find(a => a.id === val); if (chosen) { setAddress(pickAddress(chosen)); setErrors({}); } }} className={fieldStyle}><option value="">Enter a new address or pick saved…</option>{savedAddresses.map(a => <option key={a.id} value={a.id}>{a.label} · {a.address}, {a.city}</option>)}</select></label>}
       {(Object.keys(errors).length > 0 || formError || submitError || overCodLimit) && <div ref={errorRef} tabIndex={-1} role="alert" className="mt-6 border border-red-700 bg-red-50 p-4 text-sm leading-7 text-red-800 outline-none">{submitError || (overCodLimit ? `Cash on Delivery is available up to ${money(codMaxOrderValue)}. Your order total is ${money(orderTotals.total)}.` : 'Please check the highlighted fields.')}{formError && <p>{formError}</p>}</div>}
-      <button type="button" className="my-4 min-h-11 text-sm underline underline-offset-4" onClick={() => { setSelectedAddressId(''); setAddress({ name: 'Aarav Mehta', mobile: '9876543210', email: initialAddress?.email || 'aarav@example.com', address: '24, Studio Apartments, 12th Main Road', city: 'Bengaluru', state: 'Karnataka', pin: '560038', landmark: 'Near the community park' }); setErrors({}); }}>Fill sample details</button>
-      <div className="grid gap-5 sm:grid-cols-2">{fields.map((f, index) => <div key={f.key} className={f.wide ? 'sm:col-span-2' : ''}>{index === 3 && <h3 className="mb-6 mt-4 border-t border-stone-200 pt-6 text-xl">Delivery address</h3>}<label htmlFor={`checkout-${f.key}`} className="block text-sm">{f.title}{f.key !== 'landmark' && ' *'}</label><input id={`checkout-${f.key}`} required={f.key !== 'landmark'} aria-invalid={!!errors[f.key]} aria-describedby={errors[f.key] ? `error-${f.key}` : undefined} type={f.type || 'text'} autoComplete={f.auto} inputMode={f.key === 'pin' ? 'numeric' : undefined} maxLength={f.key === 'pin' ? 6 : undefined} value={address[f.key]} onChange={e => { setSelectedAddressId(''); setAddress({ ...address, [f.key]: e.target.value }); setErrors({ ...errors, [f.key]: undefined }); }} className={`mt-2 min-h-12 w-full border bg-transparent px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-600 ${errors[f.key] ? 'border-red-700' : 'border-stone-300'}`} />{errors[f.key] && <p id={`error-${f.key}`} className="mt-2 text-sm text-red-800">{errors[f.key]}</p>}</div>)}</div>
+      <div className="mt-6 grid gap-5 sm:grid-cols-2">{fields.map((f, index) => <div key={f.key} className={f.wide ? 'sm:col-span-2' : ''}>{index === 3 && <h3 className="mb-6 mt-4 border-t border-stone-200 pt-6 text-xl">Delivery address</h3>}<label htmlFor={`checkout-${f.key}`} className="block text-sm">{f.title}{f.key !== 'landmark' && ' *'}</label><input id={`checkout-${f.key}`} required={f.key !== 'landmark'} aria-invalid={!!errors[f.key]} aria-describedby={errors[f.key] ? `error-${f.key}` : undefined} type={f.type || 'text'} autoComplete={f.auto} inputMode={f.key === 'pin' ? 'numeric' : undefined} maxLength={f.key === 'pin' ? 6 : undefined} value={address[f.key]} onChange={e => { setSelectedAddressId(''); setAddress({ ...address, [f.key]: e.target.value }); setErrors({ ...errors, [f.key]: undefined }); }} className={`mt-2 min-h-12 w-full border bg-transparent px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-600 ${errors[f.key] ? 'border-red-700' : 'border-stone-300'}`} />{errors[f.key] && <p id={`error-${f.key}`} className="mt-2 text-sm text-red-800">{errors[f.key]}</p>}</div>)}</div>
       {!addressOnly && isAuthenticated && !selectedAddressId && <label className="mt-5 flex min-h-11 items-center gap-3 text-sm text-stone-700"><input type="checkbox" checked={saveAddress} onChange={e => setSaveAddress(e.target.checked)} className="h-4 w-4 accent-stone-800" />Save this delivery address to my account</label>}
-      {!addressOnly && <><fieldset className="mt-8 border-t border-stone-200 pt-6"><legend className="text-xl">Payment method</legend><label className="mt-3 flex min-h-16 items-center gap-3 border border-stone-800 p-4 text-sm"><input type="radio" name="payment" checked readOnly className="h-4 w-4 accent-stone-800" /><span className="flex-1 font-medium">Cash on Delivery (COD)<span className="mt-1 block text-xs font-normal text-stone-600">Pay {money(orderTotals.total)} when your order arrives (eligible up to {money(codMaxOrderValue)}).</span></span><Icon name="check" /></label></fieldset><label className="mt-6 flex min-h-11 items-start gap-3 text-sm leading-6"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} className="mt-1 h-4 w-4 shrink-0 accent-stone-800" /><span>I confirm these delivery details and authorize this Cash on Delivery order. *</span></label></>}
+      {!addressOnly && <><fieldset className="mt-8 border-t border-stone-200 pt-6"><legend className="text-xl">Payment method</legend><label className="mt-3 flex min-h-16 items-center gap-3 border border-stone-800 p-4 text-sm"><input type="radio" name="payment" checked readOnly className="h-4 w-4 accent-stone-800" /><span className="flex-1 font-medium">Cash on Delivery (COD)<span className="mt-1 block text-xs font-normal text-stone-600">Pay {money(orderTotals.total)} when your order arrives (eligible up to {money(codMaxOrderValue)}).</span></span><Icon name="check" /></label></fieldset><label className="mt-6 flex min-h-11 items-start gap-3 text-sm leading-6"><input type="checkbox" checked={consent} onChange={e => { setConsent(e.target.checked); if (e.target.checked && Object.keys(errors).length === 0) setFormError(''); }} className="mt-1 h-4 w-4 shrink-0 accent-stone-800" /><span>I confirm these delivery details and authorize this Cash on Delivery order. *</span></label></>}
+      {(formError || submitError || overCodLimit) && !addressOnly && <div role="alert" className="mt-4 border-l-2 border-red-700 bg-red-50 px-4 py-3 text-sm text-red-800">{submitError || (overCodLimit ? `Cash on Delivery is available up to ${money(codMaxOrderValue)}.` : formError)}</div>}
       <button type="submit" disabled={submitting || (!addressOnly && !items.length) || overCodLimit} className={`${button} mt-6 w-full disabled:bg-stone-500`}>{submitting ? 'Placing order…' : addressOnly ? 'Save Delivery Address' : `${quotedOrder ? 'Place Accepted-Quote Order' : 'Place COD Order'} · ${money(orderTotals.total)}`}<Icon name="arrow" /></button><button type="button" className="mt-4 min-h-11 w-full text-sm underline" onClick={back}>{addressOnly ? 'Cancel' : quotedOrder ? 'Back to My Enquiry' : 'Back to cart'}</button>
     </form>
     {!addressOnly && <aside className="min-w-0 border border-stone-200 bg-[#f1f0ea] p-5 md:p-7 lg:sticky lg:top-6"><h2 className="text-xl font-medium">Your order</h2>{items.map(item => <CartLine key={item.key} item={item} />)}<div className="mt-6"><OrderTotals items={items} shippingConfig={shippingConfig} /></div><p className="mt-6 text-xs leading-6 text-stone-600">No card details required. Cash on Delivery order protected by atomic stock reservation and duplicate-retry protection.</p></aside>}
   </div>;
 }
-function AccountView({ page, customer, save, open }: { page: Page; customer: Customer; save: (next: Customer) => boolean; open: (page: Page) => void }) {
+function AccountView({
+  page,
+  customer,
+  save,
+  open,
+  onAuthSuccess,
+}: {
+  page: Page;
+  customer: Customer;
+  save: (next: Customer) => boolean;
+  open: (page: Page) => void;
+  onAuthSuccess?: () => void;
+}) {
   const authApi = useCustomerAuth();
   const [draft, setDraft] = useState(customer);
   const [password, setPassword] = useState('');
@@ -435,7 +506,8 @@ function AccountView({ page, customer, save, open }: { page: Page; customer: Cus
         : await authApi.register({ name: draft.name.trim(), email: draft.email.trim(), phone: draft.mobile.trim() || undefined, password });
       save({ ...customer, name: user.name, email: user.email, mobile: user.phone || '', signedIn: true, newsletter: user.newsletterOptIn ?? customer.newsletter, updates: user.updatesOptIn ?? customer.updates });
       setPassword('');
-      open('Profile');
+      if (onAuthSuccess) onAuthSuccess();
+      else open('Profile');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to reach MANOC API. Please check the backend connection.');
     } finally {
@@ -461,8 +533,8 @@ function AccountView({ page, customer, save, open }: { page: Page; customer: Cus
     </div>
   </section>;
   return <div className="mx-auto max-w-3xl">
-    <p className="mb-3 text-xs tracking-widest text-stone-600">YOUR MANOC / {page.toUpperCase()}</p><h1 className="text-4xl font-medium tracking-tight">{page === 'Profile' ? customer.signedIn ? `Hello, ${customer.name.split(' ')[0] || 'you'}.` : 'Your everyday, together.' : page === 'Addresses' ? 'A place to call yours.' : 'The little preferences.'}</h1>
-    {!customer.signedIn && <div className="my-6 flex flex-wrap items-center justify-between gap-3 border border-stone-300 bg-[#eeede6] p-5"><p className="max-w-md text-sm leading-7 text-stone-600">Sign in or create an account to keep your orders, enquiries and saved details synced.</p><button className={secondaryButton} onClick={() => open('Login')}>Log in / Sign up</button></div>}
+    <p className="mb-3 text-xs tracking-widest text-stone-600">YOUR MANOC / {page.toUpperCase()}</p><h1 className="text-4xl font-medium tracking-tight">{page === 'Profile' ? authApi.user ? `Hello, ${customer.name.split(' ')[0] || 'you'}.` : 'Your everyday, together.' : page === 'Addresses' ? 'A place to call yours.' : 'The little preferences.'}</h1>
+    {!authApi.user && <div className="my-6 flex flex-wrap items-center justify-between gap-3 border border-stone-300 bg-[#eeede6] p-5"><p className="max-w-md text-sm leading-7 text-stone-600">Sign in or create an account to keep your orders, enquiries and saved details synced.</p><button className={secondaryButton} onClick={() => open('Login')}>Log in / Sign up</button></div>}
     {feedback && <p role="status" className="my-5 border border-stone-300 bg-[#eeede6] p-4 text-sm">{feedback}</p>}
     {error && <p role="alert" className="my-5 border border-red-300 bg-red-50 p-4 text-sm text-red-800">{error}</p>}
     {page === 'Profile' && <form className="mt-8 space-y-6" onSubmit={async e => {
@@ -479,7 +551,7 @@ function AccountView({ page, customer, save, open }: { page: Page; customer: Cus
     }}>
       {(['name', 'email', 'mobile'] as const).map(key => <label key={key} className="block text-sm">{key === 'name' ? 'Full name' : key === 'email' ? 'Email address' : 'Mobile number'} {key !== 'mobile' && '*'}<input type={key === 'email' ? 'email' : key === 'mobile' ? 'tel' : 'text'} required={key === 'name' || key === 'email'} readOnly={key === 'email' && Boolean(authApi.user)} minLength={key === 'name' ? 2 : undefined} pattern={key === 'mobile' ? '(?:\\+?91)?[6-9][0-9]{9}' : undefined} autoComplete={key === 'mobile' ? 'tel' : key} value={draft[key]} onChange={e => setDraft({ ...draft, [key]: e.target.value })} className={`${fieldStyle} ${key === 'email' && authApi.user ? 'bg-stone-100 text-stone-600' : ''}`} />{key === 'mobile' && <span className="mt-2 block text-xs text-stone-600">10-digit Indian mobile number.</span>}</label>)}<button className={button}>Save Profile <Icon name="check" /></button><p className="text-xs leading-6 text-stone-600">Profile changes do not alter previous order receipts or enquiry details.</p>
     </form>}
-    {page === 'Addresses' && <div className="mt-8">{editing === null ? <><div className="mb-6 flex flex-wrap justify-between gap-4"><p className="text-sm text-stone-600">{customer.addresses.length} saved addresses · available at checkout</p><button className={secondaryButton} onClick={() => { setEditing('new'); setLabel('Home'); }}>Add Address <Icon name="plus" /></button></div><div className="space-y-4">{customer.addresses.length ? customer.addresses.map(a => <article key={a.id} className="border border-stone-200 p-6"><div className="flex items-center justify-between gap-2"><h2 className="text-lg font-medium">{a.label}</h2>{a.isDefault && <span className="border border-stone-300 bg-[#eeede6] px-2 py-0.5 text-[10px] tracking-wide">DEFAULT</span>}</div><address className="mt-3 text-sm not-italic leading-7 text-stone-600">{a.name}<br />{a.address}<br />{a.city}, {a.state} {a.pin}<br />{a.mobile}</address><div className="mt-3 flex gap-5"><button className="min-h-11 text-sm underline" onClick={() => { setEditing(a.id); setLabel(a.label); }}>Edit</button><button className="min-h-11 text-sm underline" onClick={() => setRemove(a.id)}>Remove</button></div></article>) : <div className="border border-dashed border-stone-300 bg-[#f1f0ea] p-8 text-center"><p className="font-serif text-3xl italic">Your next delivery starts here.</p><p className="mt-4 text-sm leading-7 text-stone-600">No saved addresses yet. Add one now to make your next checkout simpler.</p></div>}</div></> : <div className="border border-stone-200 p-5 md:p-8"><label className="mb-6 block text-sm">Address label<input maxLength={40} value={label} onChange={e => setLabel(e.target.value)} className={fieldStyle} placeholder="Home, studio, work…" /></label><CheckoutForm key={editing} addressOnly submitting={submitting} submitError={error} items={[]} initialAddress={customer.addresses.find(a => a.id === editing) || { ...sampleAddress, name: customer.name, email: customer.email, mobile: customer.mobile, address: '', city: '', state: '', pin: '', landmark: '' }} back={() => setEditing(null)} placeOrder={async (address) => {
+    {page === 'Addresses' && <div className="mt-8">{editing === null ? <><div className="mb-6 flex flex-wrap justify-between gap-4"><p className="text-sm text-stone-600">{customer.addresses.length} saved addresses · available at checkout</p><button className={secondaryButton} onClick={() => { setEditing('new'); setLabel('Home'); }}>Add Address <Icon name="plus" /></button></div><div className="space-y-4">{customer.addresses.length ? customer.addresses.map(a => <article key={a.id} className="border border-stone-200 p-6"><div className="flex items-center justify-between gap-2"><h2 className="text-lg font-medium">{a.label}</h2>{a.isDefault && <span className="border border-stone-300 bg-[#eeede6] px-2 py-0.5 text-[10px] tracking-wide">DEFAULT</span>}</div><address className="mt-3 text-sm not-italic leading-7 text-stone-600">{a.name}<br />{a.address}<br />{a.city}, {a.state} {a.pin}<br />{a.mobile}</address><div className="mt-3 flex gap-5"><button className="min-h-11 text-sm underline" onClick={() => { setEditing(a.id); setLabel(a.label); }}>Edit</button><button className="min-h-11 text-sm underline" onClick={() => setRemove(a.id)}>Remove</button></div></article>) : <div className="border border-dashed border-stone-300 bg-[#f1f0ea] p-8 text-center"><p className="font-serif text-3xl italic">Your next delivery starts here.</p><p className="mt-4 text-sm leading-7 text-stone-600">No saved addresses yet. Add one now to make your next checkout simpler.</p></div>}</div></> : <div className="border border-stone-200 p-5 md:p-8"><label className="mb-6 block text-sm">Address label<input maxLength={40} value={label} onChange={e => setLabel(e.target.value)} className={fieldStyle} placeholder="Home, studio, work…" /></label><CheckoutForm key={editing} addressOnly submitting={submitting} submitError={error} items={[]} initialAddress={customer.addresses.find(a => a.id === editing) || { ...blankAddress, name: customer.name, email: customer.email, mobile: customer.mobile }} back={() => setEditing(null)} placeOrder={async (address) => {
       setError(''); setFeedback('');
       if (authApi.user) {
         setSubmitting(true);
@@ -648,7 +720,7 @@ const categories = ['All', 'T-shirts', 'Pants', 'Mouse pads', 'Mugs'];
 const button = 'inline-flex min-h-12 items-center justify-center gap-5 bg-[#20221f] px-7 text-sm font-medium text-white transition-colors hover:bg-[#44473f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-4 focus-visible:ring-stone-600';
 const productPhoto = (p: Product, width = 1000) => {
   void width;
-  return p.imageUrl || '/images/manoc-campaign.png';
+  return p.imageUrl || '';
 };
 function variantStock(p: Product, colour: number, material: number, size: string) {
   if (!p.inStock || colour < 0 || material < 0 || !size || !p.sizes.includes(size)) return 0;
@@ -683,59 +755,40 @@ const printSetup: Record<string, { maxDesigns: number; zones: PrintZone[] }> = {
   'Mouse pads': { maxDesigns: 1, zones: [{ name: 'Top', side: 'Top', sizes: ['Standard · 20 × 16 cm'], x: 50, y: 50 }] },
 };
 type Artwork = { id: string; name: string; type: string; bytes: number; data: string; file?: File };
-function sampleEnquiries(): CustomEnquiry[] {
-  const art: Artwork = { id: 'sample-studio-art', name: 'studio-collective.svg', bytes: 220, type: 'image/svg+xml', data: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="#eeede6"/><text x="200" y="140" font-family="serif" font-size="48" text-anchor="middle" fill="#292d26">studio</text><text x="200" y="185" font-family="sans-serif" font-size="18" letter-spacing="5" text-anchor="middle" fill="#292d26">COLLECTIVE / 01</text></svg>')}` };
-  return (['Quotation Ready', 'Under Review', 'Submitted', 'Accepted', 'Rejected'] as EnquiryStatus[]).map((status, index) => ({
-    reference: `DEMO-ENQ-00${index + 1}`, createdAt: new Date(Date.now() - (index + 1) * 86400000).toISOString(), status,
-    product: 'Classic Cotton T-Shirt', image: 'https://images.unsplash.com/photo-1583743814966-8936f5b7be1a?auto=format&fit=crop&w=500&q=80', colour: 'Off-White', material: '220 GSM Cotton',
-    quantities: { S: 2, M: 3, L: 2 }, total: 7, zones: { Front: { size: 'A4 · 21 × 29.7 cm', art: art.id }, Back: { size: 'A4 · 21 × 29.7 cm', art: art.id } }, artwork: [art],
-    contact: { name: 'Aarav Mehta', email: 'aarav@example.com', notes: ['Team launch · original studio artwork.', 'Please check print clarity on the back.', 'Our club’s next shared uniform.', 'Approved for our next workshop.', 'We are revising the artwork direction.'][index], rights: true },
-    messages: [{ author: 'MANOC · demo', text: status === 'Quotation Ready' ? 'We’ve reviewed your artwork. Your sample quotation is ready below, including both print zones. Accept it when you’re ready to confirm delivery.' : 'Thanks for sharing your idea. This is a sample conversation to demonstrate the customer experience.', at: new Date(Date.now() - 3600000).toISOString() }],
-    quote: ['Quotation Ready', 'Accepted', 'Rejected'].includes(status) ? { lines: [{ label: '7 cotton tees', amount: 4893 }, { label: 'Front + back printing', amount: 560 }, { label: 'Artwork setup', amount: 150 }], shipping: 80 } : undefined,
-    unread: status === 'Quotation Ready', demo: true,
-  }));
-}
-function EnquiriesView({ entries, activeRef, open, update, loadSamples, order, newEnquiry }: { entries: CustomEnquiry[]; activeRef: string; open: (ref: string) => void; update: (entry: CustomEnquiry) => void; loadSamples: () => void; order: (entry: CustomEnquiry) => void; newEnquiry: () => void }) {
+function EnquiriesView({ entries, activeRef, open, update, order, newEnquiry }: { entries: CustomEnquiry[]; activeRef: string; open: (ref: string) => void; update: (entry: CustomEnquiry) => void; order: (entry: CustomEnquiry) => void; newEnquiry: () => void }) {
   const [statusFilter, setStatusFilter] = useState('All');
   const [message, setMessage] = useState('');
   const [action, setAction] = useState<'Accepted' | 'Rejected' | null>(null);
   const entry = entries.find(e => e.reference === activeRef);
   useEffect(() => { setMessage(''); setAction(null); }, [activeRef]);
   const filtered = entries.filter(e => statusFilter === 'All' || e.status === statusFilter);
-  function demoAdvance() {
-    if (!entry) return;
-    update({ ...entry, status: entry.status === 'Submitted' ? 'Under Review' : 'Quotation Ready', demo: true, unread: true,
-      quote: entry.status === 'Submitted' ? undefined : { lines: [{ label: 'Sample product & printing package (illustrative only)', amount: 278 }], shipping: 6 },
-      messages: [...entry.messages, { author: 'MANOC · demo', text: entry.status === 'Submitted' ? 'Demo update: your artwork is now under review.' : 'Demo update: your illustrative quotation is ready. These are sample amounts, not a business pricing formula.', at: new Date().toISOString() }] });
-  }
   return <>
-    <div className="mb-8 flex flex-wrap items-end justify-between gap-5"><div><p className="mb-3 text-xs tracking-widest text-stone-600">YOUR MANOC / CUSTOM STUDIO</p><h1 className="text-4xl font-medium tracking-tight md:text-5xl">Ideas in the making.</h1><p className="mt-4 text-sm leading-7 text-stone-600">Follow your enquiries, review quotes, and make it official when you’re ready.</p></div><button onClick={newEnquiry} className={button}>New enquiry <Icon name="plus" /></button></div>
-    <div className="mb-8 flex flex-wrap items-center justify-between gap-4 border-y border-stone-200 py-4"><p className="max-w-2xl text-sm leading-6 text-stone-600">Create Your Own: submit your artwork, receive a quotation, then accept it before placing a separate custom order. Enquiries never enter the shopping cart. Messages and admin updates are simulated in this local demo.</p><button className="min-h-11 text-sm underline underline-offset-4" onClick={loadSamples}>Load sample journeys</button></div>
+    <div className="mb-8 flex flex-wrap items-end justify-between gap-5"><div><p className="mb-3 text-xs tracking-widest text-stone-600">YOUR MANOC / CUSTOM STUDIO</p><h1 className="text-4xl font-medium tracking-tight md:text-5xl">Ideas in the making.</h1><p className="mt-4 text-sm leading-7 text-stone-600">Sign in to sync your custom enquiries with our studio team, review quotations, and place custom orders.</p></div><button onClick={newEnquiry} className={button}>New enquiry <Icon name="plus" /></button></div>
     <div className="grid items-start gap-8 lg:grid-cols-[310px_minmax(0,1fr)]">
-      <aside className="min-w-0"><label className="block text-sm">Enquiry status<select aria-label="Filter enquiries by status" value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="mb-5 mt-2 min-h-12 w-full border border-stone-300 bg-transparent px-3">{['All', 'Submitted', 'Under Review', 'Quotation Ready', 'Accepted', 'Rejected'].map(s => <option key={s}>{s}</option>)}</select></label><div className="space-y-3">{filtered.map(e => <button key={e.reference} onClick={() => open(e.reference)} className={`w-full border p-5 text-left focus-visible:ring-2 ${entry?.reference === e.reference ? 'border-stone-800 bg-[#eeede6]' : 'border-stone-200 hover:border-stone-500'}`}><div className="flex justify-between gap-3 text-xs"><span>{e.reference}</span>{e.unread && <span className="font-medium text-[#405039]">NEW QUOTE</span>}</div><h2 className="mt-3 text-base font-medium">{e.product}</h2><p className="mt-2 text-sm text-stone-600">{e.total} pieces · {new Date(e.createdAt).toLocaleDateString()}</p><span className="mt-4 inline-block border border-stone-300 bg-[#faf9f6] px-2 py-1 text-xs">{e.status}</span>{e.demo && <span className="ml-2 text-xs text-stone-600">Sample</span>}</button>)}{!filtered.length && <p className="border border-dashed border-stone-300 p-6 text-sm leading-7 text-stone-600">No enquiries in this view. Create a custom brief or load the sample journeys.</p>}</div></aside>
-      {!entry ? <div className="flex min-h-96 flex-col items-center justify-center border border-stone-200 bg-[#f1f0ea] p-8 text-center"><span className="font-serif text-5xl italic">Every idea starts somewhere.</span><p className="mt-5 max-w-sm text-sm leading-7 text-stone-600">Select an enquiry to see its artwork, messages and quotation. Or explore sample states, from submission to acceptance.</p><button className={`${button} mt-7`} onClick={loadSamples}>Explore sample enquiries <Icon name="arrow" /></button></div> : <article className="min-w-0 border border-stone-200 p-5 md:p-8">
+      <aside className="min-w-0"><label className="block text-sm">Enquiry status<select aria-label="Filter enquiries by status" value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="mb-5 mt-2 min-h-12 w-full border border-stone-300 bg-transparent px-3">{['All', 'Submitted', 'Under Review', 'Quotation Ready', 'Accepted', 'Rejected'].map(s => <option key={s}>{s}</option>)}</select></label><div className="space-y-3">{filtered.map(e => <button key={e.reference} onClick={() => open(e.reference)} className={`w-full border p-5 text-left focus-visible:ring-2 ${entry?.reference === e.reference ? 'border-stone-800 bg-[#eeede6]' : 'border-stone-200 hover:border-stone-500'}`}><div className="flex justify-between gap-3 text-xs"><span>{e.reference}</span>{e.unread && <span className="font-medium text-[#405039]">NEW QUOTE</span>}</div><h2 className="mt-3 text-base font-medium">{e.product}</h2><p className="mt-2 text-sm text-stone-600">{e.total} pieces · {new Date(e.createdAt).toLocaleDateString()}</p><span className="mt-4 inline-block border border-stone-300 bg-[#faf9f6] px-2 py-1 text-xs">{e.status}</span></button>)}{!filtered.length && <p className="border border-dashed border-stone-300 p-6 text-sm leading-7 text-stone-600">No enquiries yet. Sign in or start a new custom print brief.</p>}</div></aside>
+      {!entry ? <div className="flex min-h-96 flex-col items-center justify-center border border-stone-200 bg-[#f1f0ea] p-8 text-center"><span className="font-serif text-5xl italic">Every idea starts somewhere.</span><p className="mt-5 max-w-sm text-sm leading-7 text-stone-600">Start a custom enquiry or sign in to view your submitted artwork, team messages, and quotations.</p><button className={`${button} mt-7`} onClick={newEnquiry}>Create Your Own <Icon name="arrow" /></button></div> : <article className="min-w-0 border border-stone-200 p-5 md:p-8">
         <div className="flex flex-wrap justify-between gap-4"><div><p className="text-xs tracking-widest text-stone-600">{entry.reference} · ENQUIRY, NOT AN ORDER</p><h2 className="mt-3 text-2xl font-medium tracking-tight">{entry.product}</h2></div><span className="h-fit border border-stone-300 bg-[#eeede6] px-3 py-2 text-xs">{entry.status}</span></div>
         <div className="mt-6 flex gap-5"><Photo src={entry.image} alt={entry.product} className="h-28 w-24 shrink-0 bg-stone-200 object-cover" /><div className="min-w-0 text-sm leading-7 text-stone-600"><p>{entry.colour} · {entry.material}</p><p>{Object.entries(entry.quantities).filter(([, q]) => q).map(([s, q]) => `${s}: ${q}`).join(' · ')} · {entry.total} total</p><p className="mt-2 whitespace-pre-line break-words">{entry.contact.notes}</p></div></div>
         <CustomDetails enquiry={entry} />
-        <section className="mt-6 border-t border-stone-200 pt-6"><h3 className="text-xl font-medium">Your quotation</h3>{entry.quote ? <><p className="mt-2 text-xs leading-6 text-stone-600">Illustrative demo quotation · USD · not a live offer. No additional demo tax.</p><div className="mt-5 space-y-4 text-sm">{entry.quote.lines.map(line => <div key={line.label} className="flex justify-between gap-4"><span>{line.label}</span><span>{money(line.amount)}</span></div>)}<div className="flex justify-between"><span>Delivery</span><span>{money(entry.quote.shipping)}</span></div><div className="flex justify-between border-t border-stone-300 pt-4 text-lg font-medium"><span>Total</span><span>{money(quoteSubtotal(entry) + entry.quote.shipping)}</span></div></div>
+        <section className="mt-6 border-t border-stone-200 pt-6"><h3 className="text-xl font-medium">Your quotation</h3>{entry.quote ? <><div className="mt-5 space-y-4 text-sm">{entry.quote.lines.map(line => <div key={line.label} className="flex justify-between gap-4"><span>{line.label}</span><span>{money(line.amount)}</span></div>)}<div className="flex justify-between"><span>Delivery</span><span>{money(entry.quote.shipping)}</span></div><div className="flex justify-between border-t border-stone-300 pt-4 text-lg font-medium"><span>Total</span><span>{money(quoteSubtotal(entry) + entry.quote.shipping)}</span></div></div>
           {entry.status === 'Quotation Ready' && <div className="mt-6 grid gap-3 sm:grid-cols-2"><button className={button} onClick={() => setAction('Accepted')}>Accept Quotation <Icon name="check" /></button><button className="min-h-12 border border-stone-800 px-5 text-sm hover:bg-stone-100 focus-visible:ring-2" onClick={() => setAction('Rejected')}>Reject Quotation</button></div>}
           {entry.status === 'Accepted' && !entry.orderRef && <div className="mt-6"><p className="mb-4 text-sm leading-7 text-stone-600">Quotation accepted. Your order is not placed yet. Review this accepted brief and confirm delivery in the separate custom-order step. Your retail cart is not affected.</p><button className={`${button} w-full`} onClick={() => order(entry)}>Continue with accepted quotation <Icon name="arrow" /></button></div>}
           {entry.orderRef && <div className="mt-6 border border-stone-300 bg-[#eeede6] p-4 text-sm">Linked order: <a href={`#order-confirmation/${entry.orderRef}`} className="inline-flex min-h-11 items-center underline">{entry.orderRef}</a></div>}
           {entry.status === 'Rejected' && <p className="mt-5 border border-stone-200 p-4 text-sm leading-7 text-stone-600">Quotation declined. No order or charge was created. You can discuss a revised brief below or start a new enquiry.</p>}
-        </> : <p className="mt-4 text-sm leading-7 text-stone-600">No quotation yet. Your brief {entry.status === 'Submitted' ? 'has been submitted in this local demo' : 'is under review in this demo'}. No amount is due and no order has been placed.</p>}</section>
-        <section className="mt-8 border-t border-stone-200 pt-6"><h3 className="text-xl font-medium">A conversation, not a guessing game.</h3><p className="mt-2 text-xs leading-6 text-stone-600">Messages are saved on this device only. MANOC replies are clearly labelled demo messages.</p><div role="log" aria-label="Enquiry conversation" aria-live="polite" className="my-5 max-h-96 space-y-4 overflow-y-auto">{entry.messages.length ? entry.messages.map((m, i) => <div key={`${m.at}-${i}`} className={`max-w-[95%] p-4 ${m.author === 'You' ? 'ml-auto bg-[#e6e7df]' : 'bg-stone-100'}`}><p className="flex flex-wrap justify-between gap-2 text-xs text-stone-600"><span className="font-medium">{m.author}</span><time dateTime={m.at}>{new Date(m.at).toLocaleString()}</time></p><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-7">{m.text}</p></div>) : <p className="text-sm text-stone-600">No messages yet. Add a note about your brief.</p>}</div>
+        </> : <p className="mt-4 text-sm leading-7 text-stone-600">No quotation yet. Your brief {entry.status === 'Submitted' ? 'is queued for review' : 'is under review'}. No amount is due and no order has been placed.</p>}</section>
+        <section className="mt-8 border-t border-stone-200 pt-6"><h3 className="text-xl font-medium">A conversation, not a guessing game.</h3><div role="log" aria-label="Enquiry conversation" aria-live="polite" className="my-5 max-h-96 space-y-4 overflow-y-auto">{entry.messages.length ? entry.messages.map((m, i) => <div key={`${m.at}-${i}`} className={`max-w-[95%] p-4 ${m.author === 'You' ? 'ml-auto bg-[#e6e7df]' : 'bg-stone-100'}`}><p className="flex flex-wrap justify-between gap-2 text-xs text-stone-600"><span className="font-medium">{m.author}</span><time dateTime={m.at}>{new Date(m.at).toLocaleString()}</time></p><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-7">{m.text}</p></div>) : <p className="text-sm text-stone-600">No messages yet. Add a note about your brief.</p>}</div>
           <form onSubmit={e => { e.preventDefault(); if (!message.trim()) return; update({ ...entry, messages: [...entry.messages, { author: 'You', text: message.trim(), at: new Date().toISOString() }] }); setMessage(''); }}><label className="block text-sm">Your message<textarea value={message} required maxLength={2000} rows={3} onChange={e => setMessage(e.target.value)} placeholder="Ask about your print, artwork, or quotation…" className="mt-2 w-full border border-stone-300 bg-transparent p-3 text-sm focus-visible:ring-2" /></label><button disabled={!message.trim()} className={`${button} mt-3 disabled:bg-stone-500`} type="submit">Send message <Icon name="arrow" /></button></form>
         </section>
-        <details className="mt-8 border-t border-stone-200 pt-4"><summary className="min-h-11 cursor-pointer content-center text-xs text-stone-600">Frontend demo controls — simulate an admin update</summary><div className="mt-3 flex flex-wrap gap-3">{['Submitted', 'Under Review'].includes(entry.status) && <button onClick={demoAdvance} className="min-h-11 border border-stone-300 px-3 text-sm">{entry.status === 'Submitted' ? 'Simulate Under Review' : 'Simulate Quotation Ready'}</button>}<button onClick={() => update({ ...entry, unread: true, messages: [...entry.messages, { author: 'MANOC · demo', text: 'Demo reply: thanks for your note. We’ll confirm artwork placement and production details before a real order is processed.', at: new Date().toISOString() }] })} className="min-h-11 border border-stone-300 px-3 text-sm">Simulate admin reply</button></div></details>
       </article>}
     </div>
-    {action && entry && <Modal title={action === 'Accepted' ? 'Accept this quotation?' : 'Reject this quotation?'} close={() => setAction(null)}><p className="text-sm leading-7 text-stone-600">{action === 'Accepted' ? `You’re accepting a demo quotation of ${money(quoteSubtotal(entry) + (entry.quote?.shipping || 0))}. You will still need to confirm your address and place the COD order.` : 'No order will be created. Your enquiry and conversation will remain available for reference.'}</p><div className="mt-7 flex flex-wrap gap-3"><button className={button} onClick={() => { update({ ...entry, status: action, unread: false, messages: [...entry.messages, { author: 'You', text: `Quotation ${action.toLowerCase()} in frontend demo.`, at: new Date().toISOString() }] }); setAction(null); }}>{action === 'Accepted' ? 'Confirm acceptance' : 'Confirm rejection'}</button><button className="min-h-12 px-4 text-sm underline" onClick={() => setAction(null)}>Keep reviewing</button></div></Modal>}
+    {action && entry && <Modal title={action === 'Accepted' ? 'Accept this quotation?' : 'Reject this quotation?'} close={() => setAction(null)}><p className="text-sm leading-7 text-stone-600">{action === 'Accepted' ? `You’re accepting a quotation of ${money(quoteSubtotal(entry) + (entry.quote?.shipping || 0))}. You will still need to confirm your address and place the COD order.` : 'No order will be created. Your enquiry and conversation will remain available for reference.'}</p><div className="mt-7 flex flex-wrap gap-3"><button className={button} onClick={() => { update({ ...entry, status: action, unread: false, messages: [...entry.messages, { author: 'You', text: `Quotation ${action.toLowerCase()}.`, at: new Date().toISOString() }] }); setAction(null); }}>{action === 'Accepted' ? 'Confirm acceptance' : 'Confirm rejection'}</button><button className="min-h-12 px-4 text-sm underline" onClick={() => setAction(null)}>Keep reviewing</button></div></Modal>}
   </>;
 }
 function CustomStudio({
   initialProduct,
   productList,
   isAuthenticated,
+  authLoading = false,
   defaultContact,
   onLoginRequired,
   onServerSubmitted,
@@ -744,6 +797,7 @@ function CustomStudio({
   initialProduct: string;
   productList: Product[];
   isAuthenticated: boolean;
+  authLoading?: boolean;
   defaultContact?: { name: string; email: string };
   onLoginRequired: () => void;
   onServerSubmitted: (enquiry: CustomerEnquiryDetail) => void;
@@ -839,6 +893,8 @@ function CustomStudio({
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [zones, setZones] = useState<Record<string, { size: string; art: string }>>({});
   const [side, setSide] = useState(() => config.zones[0]?.side ?? 'Front');
+  const [previewAngle, setPreviewAngle] = useState(0);
+  const studioDrag = useRef<{ x: number; angle: number } | null>(null);
   const [artworks, setArtworks] = useState<Artwork[]>([]);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
@@ -992,19 +1048,153 @@ function CustomStudio({
     }
   }
   const previewArtwork = (zone: string) => artworks.find(a => a.id === zones[zone]?.art);
+  const viewAngleForSide = (view: string) =>
+    view === 'Back' ? 180 : view === 'Left' ? 270 : view === 'Right' ? 90 : 0;
+  const studioPlacements = Object.keys(zones).flatMap((zoneName) => {
+    const art = previewArtwork(zoneName);
+    if (!art?.type.startsWith('image/') || !art.data) return [];
+    const zoneCfg = config.zones.find((z) => z.name === zoneName);
+    const lower = zoneName.toLowerCase();
+    const mappedSide: 'front' | 'back' | 'left' | 'right' =
+      zoneCfg?.side === 'Back'
+        ? 'back'
+        : zoneCfg?.side === 'Left' || lower.includes('left sleeve')
+          ? 'left'
+          : zoneCfg?.side === 'Right' || lower.includes('right sleeve')
+            ? 'right'
+            : 'front';
+    const position: 'chest' | 'large' | 'sleeve' = lower.includes('chest')
+      ? 'chest'
+      : lower.includes('sleeve')
+        ? 'sleeve'
+        : 'large';
+    return [{ side: mappedSide, position, artworkUrl: art.data }];
+  });
+  const normalPreviewAngle = ((previewAngle % 360) + 360) % 360;
   return <section className="mx-auto max-w-[1440px] px-5 py-12 md:px-10 lg:px-16">
     <p className="mb-4 text-xs tracking-[0.18em] text-stone-600">THE MANOC CUSTOM STUDIO</p><div className="flex flex-wrap items-end justify-between gap-5"><div><h1 className="text-4xl font-medium tracking-tight md:text-5xl">Your idea. <span className="font-serif italic font-normal">Made personal.</span></h1><p className="mt-4 max-w-2xl text-sm leading-7 text-stone-600">From a single piece to your whole crew. Build your print brief, one clear step at a time.</p></div><span className="border border-stone-300 px-3 py-2 text-xs">ENQUIRY ONLY · NO PAYMENT</span></div>
     <nav aria-label="Customisation progress" className="my-9 grid grid-cols-3 gap-2 border-y border-stone-200 py-4 md:grid-cols-6">{steps.map((label, index) => <button key={label} onClick={() => { if (index <= step) go(index); else { for (let i = 0; i < index; i++) { const message = validate(i); if (message) { go(i); setError(message); return; } } go(index); } }} aria-current={step === index ? 'step' : undefined} className={`flex min-h-12 items-center gap-2 px-2 text-left text-sm focus-visible:ring-2 ${step === index ? 'bg-[#292d26] text-white' : 'text-stone-600 hover:bg-stone-200'}`}><span className="text-xs">{String(index + 1).padStart(2, '0')}</span>{label}</button>)}</nav>
     <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-14">
       <aside className="min-w-0 lg:sticky lg:top-6">
-        <div className="bg-[#e8e5dd] p-5"><div className="flex flex-wrap justify-between gap-2"><span className="py-3 text-xs tracking-widest">YOUR CANVAS</span><div className="flex gap-1">{Array.from(new Set(config.zones.map(z => z.side))).map(view => <button key={view} aria-pressed={side === view} onClick={() => setSide(view)} className={`min-h-11 px-3 text-sm focus-visible:ring-2 ${side === view ? 'bg-[#faf9f6]' : 'hover:bg-stone-300'}`}>{view} view</button>)}</div></div>
-          <div className="relative mx-auto aspect-[1.25] w-full max-w-md"><svg viewBox="0 0 300 240" role="img" aria-label={`${product.name}, ${side.toLowerCase()} preview with ${config.zones.filter(z => z.side === side && zones[z.name]).length} selected print zones`} className="h-full w-full drop-shadow-sm">
-            {product.category === 'T-shirts' ? <><path d="m95 25-75 45 30 50 40-20v120h120V100l40 20 30-50-75-45-30 15h-50Z" fill={product.colors[colour]} stroke="#777066" strokeWidth="1" /><path d={side === 'Back' ? 'M125 28q25 14 50 0' : 'M125 28q25 38 50 0'} fill="none" stroke="#777066" strokeWidth="2" /></> : product.category === 'Mugs' ? <><path d="M218 70h32v95h-32" stroke={product.colors[colour]} strokeWidth="18" fill="none" /><rect x="65" y="45" width="155" height="160" rx="12" fill={product.colors[colour]} stroke="#777066" /></> : <rect x="20" y="40" width="260" height="160" rx="8" fill={product.colors[colour]} stroke="#777066" />}
-          </svg>
-          {config.zones.filter(z => z.side === side).map(zone => { const art = previewArtwork(zone.name); return <button key={zone.name} onClick={() => { toggleZone(zone.name); setError(''); }} aria-pressed={!!zones[zone.name]} aria-label={`${zones[zone.name] ? 'Remove' : 'Select'} ${zone.name} print zone`} style={{ left: `${zone.x}%`, top: `${zone.y}%` }} className={`absolute flex min-h-11 min-w-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center border border-dashed px-2 text-xs focus-visible:ring-2 ${zones[zone.name] ? 'border-stone-800 bg-[#faf9f6]' : 'border-stone-500 bg-[#faf9f6]'}`}>{art?.type.startsWith('image/') ? <Photo src={art.data} alt={art.name} className="h-12 w-12 object-contain" /> : <span>{zones[zone.name] ? '✓ ' : '+ '}{zone.name}</span>}</button>; })}
-          </div><p className="text-center text-xs leading-6 text-stone-600">Tap a print zone to select it. Placement is illustrative, not to scale.</p>
+        <div className="bg-[#e8e5dd] p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 py-2">
+              <span className="text-xs tracking-widest">YOUR CANVAS</span>
+              {product.category === 'T-shirts' && (
+                <span className="border border-stone-400 px-2 py-0.5 text-[11px]">{Math.round(normalPreviewAngle)}°</span>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {Array.from(new Set(config.zones.map(z => z.side))).map(view => (
+                <button
+                  key={view}
+                  type="button"
+                  aria-pressed={side === view}
+                  onClick={() => {
+                    setSide(view);
+                    if (product.category === 'T-shirts') setPreviewAngle(viewAngleForSide(view));
+                  }}
+                  className={`min-h-10 px-3 text-xs font-medium transition-colors focus-visible:ring-2 ${side === view ? 'bg-[#faf9f6] text-stone-900 shadow-xs' : 'text-stone-700 hover:bg-stone-300/70'}`}
+                >
+                  {view} view
+                </button>
+              ))}
+            </div>
+          </div>
+          {product.category === 'T-shirts' ? (
+            <div
+              role="slider"
+              tabIndex={0}
+              aria-label={`Rotate ${product.name} 3D studio preview`}
+              aria-valuemin={0}
+              aria-valuemax={359}
+              aria-valuenow={Math.round(normalPreviewAngle) % 360}
+              className="relative mx-auto aspect-[1/1.02] w-full cursor-grab touch-pan-y select-none outline-none active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-stone-600"
+              onPointerDown={e => { if (e.pointerType === 'mouse' && e.button !== 0) return; studioDrag.current = { x: e.clientX, angle: previewAngle }; e.currentTarget.setPointerCapture(e.pointerId); }}
+              onPointerMove={e => { if (studioDrag.current) setPreviewAngle(studioDrag.current.angle + (e.clientX - studioDrag.current.x) * 0.65); }}
+              onPointerUp={() => { studioDrag.current = null; }}
+              onPointerCancel={() => { studioDrag.current = null; }}
+              onKeyDown={e => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) { e.preventDefault(); setPreviewAngle(e.key === 'Home' ? 0 : e.key === 'End' ? 180 : previewAngle + (e.key === 'ArrowRight' ? 15 : -15)); } }}
+            >
+              <Suspense fallback={null}>
+                <ThreeShirtViewer
+                  colour={product.colors[colour] || '#242522'}
+                  angle={previewAngle}
+                  placements={studioPlacements}
+                />
+              </Suspense>
+            </div>
+          ) : (
+            <div className="relative mx-auto aspect-[1.2] w-full max-w-md py-4">
+              <svg viewBox="0 0 320 240" role="img" aria-label={`${product.name}, ${side.toLowerCase()} preview`} className="h-full w-full drop-shadow-sm">
+                <defs>
+                  <linearGradient id="studio-mug-shade" x1="0" y1="0" x2="1" y2="0">
+                    <stop offset="0%" stopColor="#000000" stopOpacity="0.14" />
+                    <stop offset="32%" stopColor="#ffffff" stopOpacity="0.14" />
+                    <stop offset="100%" stopColor="#000000" stopOpacity="0.22" />
+                  </linearGradient>
+                </defs>
+                {product.category === 'Mugs' ? (
+                  <>
+                    <ellipse cx="145" cy="202" rx="68" ry="10" fill="#00000018" />
+                    <path d="M210 74h22c18 0 28 12 28 42s-10 44-28 44h-22" stroke={product.colors[colour]} strokeWidth="18" strokeLinecap="round" fill="none" />
+                    <path d="M210 74h22c18 0 28 12 28 42s-10 44-28 44h-22" stroke="#00000018" strokeWidth="18" strokeLinecap="round" fill="none" />
+                    <rect x="77" y="48" width="136" height="148" rx="16" fill={product.colors[colour]} />
+                    <rect x="77" y="48" width="136" height="148" rx="16" fill="url(#studio-mug-shade)" stroke="#777066" strokeWidth="1" />
+                    <ellipse cx="145" cy="52" rx="68" ry="11" fill={product.colors[colour]} stroke="#777066" strokeWidth="1" />
+                    <ellipse cx="145" cy="52" rx="58" ry="7" fill="#00000028" />
+                  </>
+                ) : product.category === 'Pants' ? (
+                  <>
+                    <ellipse cx="160" cy="222" rx="64" ry="8" fill="#00000014" />
+                    <path d="M108 24h104l14 188h-44l-22-116-22 116H94Z" fill={product.colors[colour]} stroke="#777066" strokeWidth="1.2" strokeLinejoin="round" />
+                    <path d="M108 42h104" stroke="#00000022" strokeWidth="1.5" />
+                  </>
+                ) : (
+                  <>
+                    <rect x="34" y="42" width="252" height="162" rx="14" fill="#00000016" transform="translate(0, 6)" />
+                    <rect x="34" y="40" width="252" height="162" rx="14" fill={product.colors[colour]} stroke="#777066" strokeWidth="1.2" />
+                    <rect x="42" y="48" width="236" height="146" rx="10" fill="none" stroke="#ffffff26" strokeWidth="1" strokeDasharray="3 3" />
+                  </>
+                )}
+              </svg>
+            </div>
+          )}
+          <div className="mt-2 border-t border-stone-300/80 pt-3">
+            <div className="mb-2 flex items-center justify-between text-[11px] text-stone-600">
+              <span>{product.category === 'T-shirts' ? 'Drag to rotate · Select print zones' : 'Select print zones'}</span>
+              <span>{Object.keys(zones).length} selected</span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {config.zones.map(zone => {
+                const selected = Boolean(zones[zone.name]);
+                const art = previewArtwork(zone.name);
+                return (
+                  <button
+                    key={zone.name}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => {
+                      toggleZone(zone.name);
+                      setSide(zone.side);
+                      if (product.category === 'T-shirts') setPreviewAngle(viewAngleForSide(zone.side));
+                      setError('');
+                    }}
+                    className={`inline-flex min-h-9 items-center gap-2 border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:ring-2 ${selected ? 'border-stone-900 bg-[#292d26] text-white' : 'border-stone-300 bg-[#faf9f6] text-stone-800 hover:border-stone-500'}`}
+                  >
+                    {art?.type.startsWith('image/') ? (
+                      <img src={art.data} alt="" className="h-4 w-4 rounded-xs bg-white object-contain" />
+                    ) : (
+                      <span aria-hidden="true">{selected ? '✓' : '+'}</span>
+                    )}
+                    <span>{zone.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
-        <div className="border-x border-b border-stone-200 p-5"><h2 className="text-lg font-medium">{product.name}</h2><p className="mt-2 text-sm leading-6 text-stone-600">{product.colorNames[colour]} · {product.materials[material].name}</p><div className="mt-4 flex justify-between border-t border-stone-200 pt-4 text-sm"><span>{total} pieces · {Object.keys(zones).length} print zones</span><span className="font-medium">Quote pending</span></div><p className="mt-3 text-xs leading-6 text-stone-600">Sample print configuration. No custom-print rates are configured. Your final estimate must be confirmed by the MANOC team.</p></div>
+        <div className="border-x border-b border-stone-200 p-5"><h2 className="text-lg font-medium">{product.name}</h2><p className="mt-2 text-sm leading-6 text-stone-600">{product.colorNames[colour]} · {product.materials[material].name}</p><div className="mt-4 flex justify-between border-t border-stone-200 pt-4 text-sm"><span>{total} pieces · {Object.keys(zones).length} print zones</span><span className="font-medium">Quote pending</span></div><p className="mt-3 text-xs leading-6 text-stone-600">Custom print brief. Your final quotation and production timeline will be confirmed by the MANOC team.</p></div>
       </aside>
       <div className="min-w-0">
         {saved ? <div className="border border-stone-300 p-7"><Icon name="check" /><h2 className="mt-5 text-3xl tracking-tight">Your brief is ready.</h2><p className="mt-4 text-sm leading-7 text-stone-600">Reference {saved}. Your enquiry summary was saved on this device only. It has not been sent to MANOC. Artwork remains in this session and must be reattached after leaving.</p><p className="mt-4 text-sm leading-7 text-stone-600">Admin delivery and quote confirmation are not connected in this preview. No payment or production has been initiated.</p><button className={`${outline} mt-6`} onClick={() => { setSaved(''); go(5); }}>Edit enquiry</button></div> : <>
@@ -1030,16 +1220,19 @@ function CustomStudio({
           <div className="grid gap-5 sm:grid-cols-2">{(['name', 'email'] as const).map(key => <label key={key} className="text-sm">{key === 'name' ? 'Your name *' : 'Email address *'}<input required type={key === 'email' ? 'email' : 'text'} autoComplete={key} value={contact[key]} onChange={e => setContact({ ...contact, [key]: e.target.value })} className={field} /></label>)}</div>
           <label className="block text-sm">Notes or preferred delivery date<textarea value={contact.notes} onChange={e => setContact({ ...contact, notes: e.target.value })} rows={3} className={`${field} py-3`} /></label>
           <label className="flex min-h-11 items-start gap-3 text-sm leading-6"><input type="checkbox" required checked={contact.rights} onChange={e => setContact({ ...contact, rights: e.target.checked })} className="mt-1 h-4 w-4 shrink-0 accent-stone-800" />I own or have permission to reproduce this artwork. *</label>
-          {!isAuthenticated ? (
+          {authLoading ? (
+            <p className="text-xs leading-6 text-stone-600">Checking your MANOC account session…</p>
+          ) : !isAuthenticated ? (
             <div className="border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
               <p className="font-medium">Sign in required to submit private artwork</p>
-              <p className="mt-1 text-xs leading-6 text-amber-900">Private artwork files are encrypted and stored safely under your customer account so you can receive quotations and chat with MANOC.</p>
+              <p className="mt-1 text-xs leading-6 text-amber-900">Your session has signed out or expired. Sign in and you’ll return directly to this brief with your artwork kept intact.</p>
               <button type="button" onClick={onLoginRequired} className="mt-3 min-h-10 bg-stone-900 px-4 text-xs font-medium text-white">Sign in / Create account</button>
             </div>
           ) : (
-            <p className="text-xs leading-6 text-stone-600">Your artwork uploads directly to private storage and links to your MANOC enquiry for quotation review.</p>
+            <p className="text-xs leading-6 text-stone-600">Signed in as <strong>{defaultContact?.name || contact.name}</strong> ({defaultContact?.email || contact.email}). Your artwork uploads directly to private storage and links to your MANOC enquiry.</p>
           )}
         </form>}
+        {error && <div role="alert" className="mt-6 border-l-2 border-red-700 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>}
         <div className="mt-9 flex flex-wrap justify-between gap-4 border-t border-stone-200 pt-6"><button disabled={step === 0 || uploading} className={`${outline} disabled:cursor-not-allowed disabled:text-stone-500`} onClick={() => go(step - 1)}>Back</button>{step < 5 ? <button disabled={uploading} className={button} onClick={() => { const message = validate(step); if (message) setError(message); else go(step + 1); }}>Continue <Icon name="arrow" /></button> : <button disabled={uploading} type="submit" form="custom-review" className={button}>{uploading ? 'Saving enquiry…' : 'Submit Custom Enquiry'} <Icon name="arrow" /></button>}</div>
         </>}
       </div>
@@ -1137,7 +1330,7 @@ function buildReadyDesigns(designsList: ApiDesign[], productList: Product[]): Re
       designId: d.id,
       name: d.name,
       category: d.category,
-      artwork: d.artworkUrl || '/designs/field-notes.svg',
+      artwork: d.artworkUrl || '',
       story: d.story || d.description || 'Original artwork from the MANOC studio archive.',
       products: mappedProducts,
       compatibleZones: d.compatibleZones,
@@ -1172,7 +1365,7 @@ function modelGeometry(type: DesignProduct['type']) {
       triangle(point(a, c), point(b, d), point(a, d), normal, 2, [[0, 0], [0, 0], [0, 0]]);
     }
   } else {
-    const outline = type === 'T-shirt' ? [[-.24, .88], [-.62, .78], [-1, .42], [-.79, .13], [-.54, .34], [-.5, -.98], [.5, -.98], [.54, .34], [.79, .13], [1, .42], [.62, .78], [.24, .88], [.16, .73], [0, .69], [-.16, .73]] : [[-1.12, .72], [-1.12, -.72], [1.12, -.72], [1.12, .72]];
+    const outline = [[-1.12, .72], [-1.12, -.72], [1.12, -.72], [1.12, .72]];
     const cross = (a: number[], b: number[], c: number[]) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
     const remaining = outline.map((_, i) => i), faces: number[][] = [];
     let guard = 0;
@@ -1187,10 +1380,10 @@ function modelGeometry(type: DesignProduct['type']) {
       }
       if (!found) break;
     }
-    const depth = type === 'T-shirt' ? .12 : .035;
+    const depth = .035;
     for (const face of [0, 1]) for (const ids of faces) {
       const points = ids.map(id => [...outline[id], face === 0 ? depth : -depth]);
-      const uv = ids.map(id => [(outline[id][0] / (type === 'T-shirt' ? 2 : 2.24) + .5) * (face === 0 ? 1 : -1) + (face === 0 ? 0 : 1), outline[id][1] / 2 + .5]);
+      const uv = ids.map(id => [(outline[id][0] / 2.24 + .5) * (face === 0 ? 1 : -1) + (face === 0 ? 0 : 1), outline[id][1] / 2 + .5]);
       triangle(points[0], points[1], points[2], [0, 0, face === 0 ? 1 : -1], face, uv);
     }
     outline.forEach((a, i) => {
@@ -1207,7 +1400,21 @@ function modelGeometry(type: DesignProduct['type']) {
   }
   return new Float32Array(vertices);
 }
-function DesignViewer({ design, product, colour, angle, setAngle }: { design: ReadyDesign; product: DesignProduct; colour: string; angle: number; setAngle: (n: number) => void }) {
+function DesignViewer({
+  design,
+  product,
+  colour,
+  angle,
+  setAngle,
+  placementsOverride,
+}: {
+  design: ReadyDesign;
+  product: DesignProduct;
+  colour: string;
+  angle: number;
+  setAngle: (n: number) => void;
+  placementsOverride?: DesignProduct['placements'];
+}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const render = useRef<() => void>(() => {});
   const rotation = useRef(angle);
@@ -1215,16 +1422,27 @@ function DesignViewer({ design, product, colour, angle, setAngle }: { design: Re
   const [fallback, setFallback] = useState(false);
   const [loading, setLoading] = useState(true);
   const [artError, setArtError] = useState(false);
+  const activePlacements = placementsOverride?.length ? placementsOverride : product.placements;
+  const activePlacementsKey = JSON.stringify(activePlacements);
+  const isThreeShirt = product.type === 'T-shirt' && !fallback;
+
+  useEffect(() => {
+    setFallback(false);
+    setLoading(true);
+    setArtError(false);
+  }, [design.id, product.type]);
+
   useEffect(() => { rotation.current = angle; render.current(); }, [angle]);
   useEffect(() => {
+    if (product.type === 'T-shirt') return;
     const node = canvas.current; if (!node) return;
     const gl = node.getContext('webgl', { alpha: true, antialias: true, preserveDrawingBuffer: true });
     if (!gl) { setFallback(true); setLoading(false); return; }
     setFallback(false); setLoading(true); setArtError(false);
     let alive = true;
     const shader = (type: number, source: string) => { const s = gl.createShader(type)!; gl.shaderSource(s, source); gl.compileShader(s); return s; };
-    const vs = shader(gl.VERTEX_SHADER, `attribute vec3 p;attribute vec3 n;attribute vec2 uv;attribute float face;uniform float angle;uniform float aspect;varying vec2 vUV;varying float vFace;varying float light;void main(){float c=cos(angle),s=sin(angle);mat3 ry=mat3(c,0.,-s,0.,1.,0.,s,0.,c);vec3 q=ry*p;vec3 normal=ry*n;q.yz=mat2(.992,-.126,.126,.992)*q.yz;float z=q.z-4.7;gl_Position=vec4(q.x*3.6/aspect,q.y*3.6,-1.002*z-.2002,-z);vUV=uv;vFace=face;light=.64+.36*max(0.,dot(normal,normalize(vec3(.5,.7,1.))));}`);
-    const fs = shader(gl.FRAGMENT_SHADER, `precision mediump float;uniform sampler2D front;uniform sampler2D back;uniform vec3 base;varying vec2 vUV;varying float vFace;varying float light;void main(){vec3 color=vFace<.5?texture2D(front,vUV).rgb:vFace<1.5?texture2D(back,vUV).rgb:base;gl_FragColor=vec4(color*light,1.);}`);
+    const vs = shader(gl.VERTEX_SHADER, `attribute vec3 p;attribute vec3 n;attribute vec2 uv;attribute float face;uniform float angle;uniform float aspect;varying vec2 vUV;varying float vFace;varying vec3 vN;varying vec3 vP;void main(){float c=cos(angle),s=sin(angle);mat3 ry=mat3(c,0.,-s,0.,1.,0.,s,0.,c);vec3 q=ry*p;vec3 normal=normalize(ry*n);mat2 tilt=mat2(.992,-.126,.126,.992);q.yz=tilt*q.yz;normal.yz=tilt*normal.yz;float z=q.z-4.7;gl_Position=vec4(q.x*3.6/aspect,q.y*3.6,-1.002*z-.2002,-z);vUV=uv;vFace=face;vN=normal;vP=q;}`);
+    const fs = shader(gl.FRAGMENT_SHADER, `precision mediump float;uniform sampler2D front;uniform sampler2D back;uniform vec3 base;varying vec2 vUV;varying float vFace;varying vec3 vN;varying vec3 vP;void main(){vec3 N=normalize(vN);vec3 V=normalize(vec3(0.,0.,4.7)-vP);float key=max(0.,dot(N,normalize(vec3(.55,.72,.9))));float fill=max(0.,dot(N,normalize(vec3(-.7,.25,.45))));float rim=pow(1.-max(0.,dot(N,V)),2.4);float light=.54+.36*key+.16*fill+.08*rim;vec3 color=vFace<.5?texture2D(front,vUV).rgb:vFace<1.5?texture2D(back,vUV).rgb:vFace<2.5?base:base*.38;if(vFace>2.5){light=.45+.25*key;}gl_FragColor=vec4(clamp(color*light,0.,1.),1.);}`);
     const program = gl.createProgram()!; gl.attachShader(program, vs); gl.attachShader(program, fs); gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) { setFallback(true); setLoading(false); gl.deleteProgram(program); gl.deleteShader(vs); gl.deleteShader(fs); return; }
     gl.useProgram(program);
@@ -1238,13 +1456,21 @@ function DesignViewer({ design, product, colour, angle, setAngle }: { design: Re
     const prepare = (side: number, artwork?: HTMLImageElement) => {
       const surface = surfaces[side], ctx = surface.getContext('2d')!;
       ctx.fillStyle = colour; ctx.fillRect(0, 0, 1024, 1024);
-      const gradient = ctx.createLinearGradient(0, 0, 1024, 0); gradient.addColorStop(0, '#00000025'); gradient.addColorStop(.5, '#ffffff12'); gradient.addColorStop(1, '#00000020'); ctx.fillStyle = gradient; ctx.fillRect(0, 0, 1024, 1024);
-      if (product.type !== 'Mug') { ctx.strokeStyle = '#00000008'; ctx.lineWidth = 1; for (let i = 0; i < 1024; i += 5) { ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(1024, i + 10); ctx.stroke(); } }
-      if (artwork) product.placements.forEach(placement => {
+      if (product.type === 'Mug') {
+        const gradient = ctx.createLinearGradient(0, 0, 1024, 0); gradient.addColorStop(0, '#00000025'); gradient.addColorStop(.5, '#ffffff12'); gradient.addColorStop(1, '#00000020'); ctx.fillStyle = gradient; ctx.fillRect(0, 0, 1024, 1024);
+      } else {
+        ctx.strokeStyle = '#00000006'; ctx.lineWidth = 1; for (let i = 0; i < 1024; i += 5) { ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(1024, i + 10); ctx.stroke(); }
+      }
+      if (artwork) activePlacements.forEach(placement => {
         if (product.type === 'Mug') { if (side === 0 && placement.side === 'front') ctx.drawImage(artwork, 420, 200, 184, 624); }
         else if ((placement.side === 'front' ? 0 : 1) === side) {
-          const [x, y, w, h] = product.type === 'Mouse Pad' ? [307, 190, 410, 640] : placement.position === 'chest' ? [568, 245, 95, 119] : [355, 245, 314, 393];
-          ctx.drawImage(artwork, x, y, w, h);
+          const [bx, by, bw, bh] = [307, 190, 410, 640];
+          const naturalW = artwork.naturalWidth || bw;
+          const naturalH = artwork.naturalHeight || bh;
+          const scale = Math.min(bw / naturalW, bh / naturalH);
+          const dw = naturalW * scale;
+          const dh = naturalH * scale;
+          ctx.drawImage(artwork, bx + (bw - dw) / 2, by + (bh - dh) / 2, dw, dh);
         }
       });
       gl.activeTexture(gl.TEXTURE0 + side); gl.bindTexture(gl.TEXTURE_2D, textures[side]); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
@@ -1262,14 +1488,20 @@ function DesignViewer({ design, product, colour, angle, setAngle }: { design: Re
       gl.uniform1f(gl.getUniformLocation(program, 'angle'), rotation.current * Math.PI / 180); gl.uniform1f(gl.getUniformLocation(program, 'aspect'), width / height);
       gl.drawArrays(gl.TRIANGLES, 0, geometry.length / 9);
     };
-    const image = new Image(); image.onload = () => { if (alive) { prepare(0, image); prepare(1, image); render.current(); setLoading(false); } };
-    image.onerror = () => { if (alive) { setArtError(true); setFallback(true); setLoading(false); } }; image.src = design.artwork;
+    if (design.artwork) {
+      const image = new Image(); image.crossOrigin = 'anonymous';
+      image.onload = () => { if (alive) { prepare(0, image); prepare(1, image); render.current(); setLoading(false); } };
+      image.onerror = () => { if (alive) { setArtError(true); setFallback(true); setLoading(false); } };
+      image.src = design.artwork;
+    } else {
+      setLoading(false);
+    }
     const resize = new ResizeObserver(() => render.current()); resize.observe(node); render.current();
     return () => { alive = false; resize.disconnect(); render.current = () => {}; textures.forEach(t => gl.deleteTexture(t)); gl.deleteBuffer(buffer); gl.deleteProgram(program); gl.deleteShader(vs); gl.deleteShader(fs); };
-  }, [design.id, design.artwork, product, colour]);
+  }, [design.id, design.artwork, product.type, colour, activePlacementsKey]);
   const normalAngle = ((angle % 360) + 360) % 360;
   const back = normalAngle > 90 && normalAngle < 270;
-  const placement = product.placements.find(p => p.side === (back ? 'back' : 'front'));
+  const placement = activePlacements.find(p => p.side === (back ? 'back' : 'front'));
   return <div className="bg-[#e8e5dd] p-4 md:p-6">
     <div className="flex flex-wrap items-center justify-between gap-3"><span className="text-xs tracking-widest">MANOC / {fallback ? 'PRODUCT PREVIEW' : '360° PRODUCT VIEW'}</span><span className="border border-stone-400 px-2 py-1 text-xs">{Math.round(normalAngle)}°</span></div>
     <div role="slider" tabIndex={0} aria-label={`Rotate ${design.name} ${product.type}, left and right arrow keys rotate`} aria-valuemin={0} aria-valuemax={359} aria-valuenow={Math.round(normalAngle) % 360} aria-valuetext={`${Math.round(normalAngle)} degrees, ${back ? 'back' : 'front'} view`} className="relative aspect-[1/1.08] w-full cursor-grab touch-pan-y select-none outline-none active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-stone-600"
@@ -1277,12 +1509,29 @@ function DesignViewer({ design, product, colour, angle, setAngle }: { design: Re
       onPointerMove={e => { if (drag.current) setAngle(drag.current.angle + (e.clientX - drag.current.x) * .65); }}
       onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}
       onKeyDown={e => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) { e.preventDefault(); setAngle(e.key === 'Home' ? 0 : e.key === 'End' ? 180 : angle + (e.key === 'ArrowRight' ? 15 : -15)); } }}>
-      <canvas ref={canvas} data-manoc-design data-viewer-ready={!loading && !fallback} aria-hidden="true" className={`h-full w-full ${fallback ? 'invisible' : ''}`} />
-      {fallback && <svg viewBox="0 0 300 300" role="img" aria-label={`${design.name}, ${back ? 'back' : 'front'} ${product.type} preview`} className="pointer-events-none absolute inset-0 h-full w-full"><path d={product.type === 'T-shirt' ? 'm100 35-70 40 25 40 35-15v155h120V100l35 15 25-40-70-40q-50 35-100 0Z' : product.type === 'Mug' ? 'M75 70h135v160H75Z M210 100h35v90h-35Z' : 'M30 65h240v170H30Z'} fill={colour} stroke="#777066" />{placement && <image href={design.artwork} x={placement.position === 'chest' ? 162 : 115} y={placement.position === 'chest' ? 90 : 110} width={placement.position === 'chest' ? 30 : 70} height={placement.position === 'chest' ? 38 : 88} />}</svg>}
+      {isThreeShirt ? (
+        <Suspense fallback={null}>
+          <ThreeShirtViewer
+            artworkUrl={design.artwork}
+            colour={colour}
+            angle={angle}
+            placements={activePlacements.map((p) => ({ side: p.side, position: p.position }))}
+            onReadyChange={(ready) => setLoading(!ready)}
+            onArtError={(err) => setArtError(err)}
+            onFallback={() => {
+              setFallback(true);
+              setLoading(false);
+            }}
+          />
+        </Suspense>
+      ) : (
+        <canvas ref={canvas} data-manoc-design data-viewer-ready={!loading && !fallback} aria-hidden="true" className={`h-full w-full ${fallback ? 'invisible' : ''}`} />
+      )}
+      {fallback && <svg viewBox="0 0 300 300" role="img" aria-label={`${design.name}, ${back ? 'back' : 'front'} ${product.type} preview`} className="pointer-events-none absolute inset-0 h-full w-full"><path d={product.type === 'T-shirt' ? 'm100 35-70 40 25 40 35-15v155h120V100l35 15 25-40-70-40q-50 35-100 0Z' : product.type === 'Mug' ? 'M75 70h135v160H75Z M210 100h35v90h-35Z' : 'M30 65h240v170H30Z'} fill={colour} stroke="#777066" />{placement && design.artwork && <image href={design.artwork} x={placement.position === 'chest' ? 162 : 115} y={placement.position === 'chest' ? 90 : 110} width={placement.position === 'chest' ? 30 : 70} height={placement.position === 'chest' ? 38 : 88} />}</svg>}
       {loading && <span role="status" className="absolute bottom-5 left-1/2 -translate-x-1/2 bg-[#faf9f6] px-4 py-2 text-sm">Preparing your preview…</span>}
     </div>
     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-400 pt-4"><div className="flex gap-2">{[['Front', 0], ['Back', 180]] .map(([title, value]) => <button key={title} aria-pressed={normalAngle === value} onClick={() => setAngle(Number(value))} className={`min-h-11 px-4 text-sm focus-visible:ring-2 ${normalAngle === value ? 'bg-[#faf9f6]' : 'hover:bg-stone-300'}`}>{title}</button>)}</div><div className="flex gap-2"><button aria-label="Rotate product left" onClick={() => setAngle(angle - 45)} className="flex h-11 w-11 items-center justify-center border border-stone-400 focus-visible:ring-2">↶</button><button aria-label="Rotate product right" onClick={() => setAngle(angle + 45)} className="flex h-11 w-11 items-center justify-center border border-stone-400 focus-visible:ring-2">↷</button></div></div>
-    <p className="mt-4 text-center text-xs leading-6 text-stone-600">{artError ? 'Artwork could not load. Refresh to retry.' : fallback ? '3D is unavailable on this device. Front and back previews remain available.' : 'Drag or swipe to rotate · Arrow keys also work'}<br />Illustrative product mockup. {placement ? placement.label : 'No print configured on this side.'}</p>
+    <p className="mt-4 text-center text-xs leading-6 text-stone-600">{!design.artwork ? 'No artwork uploaded yet for this design.' : artError ? 'Artwork could not load. Refresh to retry.' : fallback ? '3D is unavailable on this device. Front and back previews remain available.' : 'Drag or swipe to rotate · Arrow keys also work'}<br />Illustrative product mockup. {placement ? placement.label : 'No print configured on this side.'}</p>
   </div>;
 }
 function ExploreDesigns({ designs, open }: { designs: ReadyDesign[]; open: (design: ReadyDesign, product?: string) => void }) {
@@ -1388,8 +1637,10 @@ function DesignPurchase({
         const zonesToUse = matchingZones.length ? matchingZones : cfg.printZones;
         setZoneConfigs(zonesToUse);
         setSizeConfigs(cfg.printSizes);
-        const defaultZone = zonesToUse[0]?.printZoneId ?? '';
+        const defaultZoneObj = zonesToUse.find((z) => z.side === 'FRONT') ?? zonesToUse[0];
+        const defaultZone = defaultZoneObj?.printZoneId ?? '';
         setSelectedZoneId(defaultZone);
+        setAngle(defaultZoneObj?.side === 'BACK' ? 180 : 0);
         const compatSizeIds = new Set(design.compatibleSizes.map((s) => s.id));
         const matchingSize = cfg.printSizes.find(
           (ps) =>
@@ -1464,14 +1715,24 @@ function DesignPurchase({
       (!design.compatibleSizes.length ||
         design.compatibleSizes.some((cs) => cs.id === ps.printSizeId)),
   );
+  const activeZoneObj = zoneConfigs.find((z) => z.printZoneId === selectedZoneId);
   const activeZoneLabel =
-    zoneConfigs.find((z) => z.printZoneId === selectedZoneId)?.name ??
+    activeZoneObj?.name ??
     product.placements[0]?.label ??
     'Front';
   const activeSizeLabel =
     sizeConfigs.find((s) => s.printSizeId === selectedSizeId)?.name ?? 'Standard';
+  const activePlacements: DesignProduct['placements'] = activeZoneObj
+    ? [
+        {
+          side: activeZoneObj.side === 'BACK' ? 'back' : 'front',
+          position: activeZoneObj.slug === 'left-chest' ? 'chest' : 'large',
+          label: `${activeZoneObj.name} · ${activeSizeLabel}`,
+        },
+      ]
+    : product.placements;
 
-  return <section className="mx-auto max-w-[1440px] px-5 py-8 md:px-10 lg:px-16"><nav aria-label="Breadcrumb" className="mb-7 flex flex-wrap items-center gap-3 text-sm text-stone-600"><button onClick={browse} className="min-h-11 underline">Explore Designs</button><span>/</span><span>{design.name}</span></nav><div className="grid items-start gap-9 lg:grid-cols-[1.15fr_1fr] lg:gap-14"><div className="min-w-0 lg:sticky lg:top-5"><DesignViewer design={design} product={product} colour={colour.hex} angle={angle} setAngle={setAngle} /><div className="mt-5 flex gap-4 border border-stone-200 p-4"><Photo src={design.artwork} alt={`${design.name} original artwork`} className="h-24 w-20 shrink-0 object-contain" /><div><p className="text-xs tracking-widest text-stone-600">THE ORIGINAL ARTWORK</p><p className="mt-2 text-lg font-medium">{design.name}</p><p className="mt-2 text-xs leading-6 text-stone-600">Curated MANOC placement. Select your piece, compatible print zone, and print size.</p></div></div></div><div className="min-w-0"><p className="mb-4 text-xs tracking-widest text-stone-600">MANOC ORIGINALS / {design.category.toUpperCase()}</p><h1 className="text-4xl font-medium tracking-tight md:text-5xl">{design.name}<span className="mt-2 block font-serif italic font-normal">For your everyday.</span></h1><div className="my-6 flex flex-wrap items-center justify-between gap-3"><p className="text-2xl">{money(displayedUnitPrice)}<span className="ml-2 text-sm text-stone-600">per piece</span></p><span className="border border-stone-300 px-3 py-2 text-xs">DESIGN &amp; PRINT INCLUDED</span></div><p className="mb-7 text-sm leading-7 text-stone-600">{design.story}</p>
+  return <section className="mx-auto max-w-[1440px] px-5 py-8 md:px-10 lg:px-16"><nav aria-label="Breadcrumb" className="mb-7 flex flex-wrap items-center gap-3 text-sm text-stone-600"><button onClick={browse} className="min-h-11 underline">Explore Designs</button><span>/</span><span>{design.name}</span></nav><div className="grid items-start gap-9 lg:grid-cols-[1.15fr_1fr] lg:gap-14"><div className="min-w-0 lg:sticky lg:top-5"><DesignViewer design={design} product={product} colour={colour.hex} angle={angle} setAngle={setAngle} placementsOverride={activePlacements} /><div className="mt-5 flex gap-4 border border-stone-200 p-4"><Photo src={design.artwork} alt={`${design.name} original artwork`} className="h-24 w-20 shrink-0 object-contain" /><div><p className="text-xs tracking-widest text-stone-600">THE ORIGINAL ARTWORK</p><p className="mt-2 text-lg font-medium">{design.name}</p><p className="mt-2 text-xs leading-6 text-stone-600">Curated MANOC placement. Select your piece, compatible print zone, and print size.</p></div></div></div><div className="min-w-0"><p className="mb-4 text-xs tracking-widest text-stone-600">MANOC ORIGINALS / {design.category.toUpperCase()}</p><h1 className="text-4xl font-medium tracking-tight md:text-5xl">{design.name}<span className="mt-2 block font-serif italic font-normal">For your everyday.</span></h1><div className="my-6 flex flex-wrap items-center justify-between gap-3"><p className="text-2xl">{money(displayedUnitPrice)}<span className="ml-2 text-sm text-stone-600">per piece</span></p><span className="border border-stone-300 px-3 py-2 text-xs">DESIGN &amp; PRINT INCLUDED</span></div><p className="mb-7 text-sm leading-7 text-stone-600">{design.story}</p>
       <div className="space-y-6"><fieldset><legend className="mb-3 text-sm font-medium">Choose your piece</legend><div className="flex flex-wrap gap-2">{design.products.map((p, i) => <button key={`${p.productId ?? p.type}-${i}`} aria-pressed={productIndex === i} onClick={() => { setProductIndex(i); setColourIndex(0); setSize(''); setQuantity(1); setAdded(false); setPricing(null); }} className={`min-h-11 border px-4 text-sm focus-visible:ring-2 ${productIndex === i ? 'border-stone-800 bg-stone-800 text-white' : 'border-stone-300'}`}>{p.type}</button>)}</div><p className="mt-3 text-sm text-stone-600">{product.material}</p></fieldset>
       <fieldset><legend className="mb-3 text-sm">Colour — <strong className="font-medium">{colour.name}</strong></legend><div className="flex flex-wrap gap-2">{effectiveColors.map((c, i) => <button key={c.name} aria-pressed={colourIndex === i} onClick={() => { setColourIndex(i); setQuantity(1); setAdded(false); }} className={`flex min-h-11 items-center gap-2 border px-3 text-sm focus-visible:ring-2 ${colourIndex === i ? 'border-stone-800 ring-1 ring-stone-800' : 'border-stone-300'}`}><span className="h-4 w-4 rounded-full border border-black/20" style={{ background: c.hex }} />{c.name}</button>)}</div></fieldset>
       <fieldset><legend className="mb-3 text-sm">{effectiveSizes.length === 1 ? 'Size' : 'Select size — required'}</legend><div className="flex flex-wrap gap-2">{effectiveSizes.map(s => {
@@ -1482,7 +1743,7 @@ function DesignPurchase({
       {zoneOptionsForSelect.length > 0 && (
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="block text-sm">Print zone
-            <select value={selectedZoneId} onChange={(e) => { setSelectedZoneId(e.target.value); setAdded(false); }} className={fieldStyle}>
+            <select value={selectedZoneId} onChange={(e) => { const nextId = e.target.value; setSelectedZoneId(nextId); const nextZone = zoneConfigs.find((z) => z.printZoneId === nextId); if (nextZone) setAngle(nextZone.side === 'BACK' ? 180 : 0); setAdded(false); }} className={fieldStyle}>
               {zoneOptionsForSelect.map((pz) => (
                 <option key={pz.printZoneId} value={pz.printZoneId}>{pz.name} ({pz.side})</option>
               ))}
@@ -1787,7 +2048,7 @@ function ProductPurchase({
           design: {
             id: activeDesign.slug,
             name: activeDesign.name,
-            artwork: activeDesign.artworkUrl || '/designs/field-notes.svg',
+            artwork: activeDesign.artworkUrl || '',
             product: product.name,
             colour: colourName,
             material: materialObj.name,
@@ -1850,7 +2111,8 @@ function Modal({ title, children, close, drawer = false }: { title: string; chil
 }
 
 function StorefrontApp() {
-  const { user: authUser } = useCustomerAuth();
+  const { user: authUser, loading: authLoading } = useCustomerAuth();
+  const returnAfterAuthRef = useRef<Page | null>(null);
   const [catalogProducts, setCatalogProducts] = useState<Product[]>([]);
   const [apiDesigns, setApiDesigns] = useState<ApiDesign[]>([]);
   const [publicSettings, setPublicSettings] = useState<PublicSettings | null>(null);
@@ -2017,6 +2279,9 @@ function StorefrontApp() {
       setServerEnquiries([]);
       setPendingCustomCheckout(null);
       setCartWarnings([]);
+      if (!authLoading && customer.signedIn) {
+        saveCustomer(blankCustomer);
+      }
       return;
     }
 
@@ -2083,7 +2348,7 @@ function StorefrontApp() {
     return () => {
       active = false;
     };
-  }, [authUser]);
+  }, [authUser, authLoading]);
 
   useEffect(() => {
     if (page !== 'Order Confirmation' || !routeRef || !authUser) {
@@ -2119,20 +2384,6 @@ function StorefrontApp() {
     const waNumber = publicSettings?.contact?.whatsapp || support.whatsapp;
     if (waNumber) window.open(`https://wa.me/${waNumber.replace(/\D/g, '')}`, '_blank', 'noopener,noreferrer');
     else { openPage('Contact', 'whatsapp'); setNotice('WhatsApp is not connected yet. Please use the contact form.'); }
-  }
-  function loadOrderSamples() {
-    const seedEnquiries = sampleEnquiries();
-    const custom = { ...seedEnquiries[3], orderRef: 'DEMO-ORDER-003' };
-    const firstProd = catalogProducts[0];
-    const standard: BagItem = { key: 'sample-tee', name: firstProd?.name ?? 'Classic Cotton T-Shirt', price: firstProd?.price ?? 599, qty: 2, size: 'M', color: 'Off-White · 220 GSM Cotton · Original solid', image: firstProd ? productPhoto(firstProd, 500) : '/images/manoc-campaign.png' };
-    const made: BagItem = { key: `quote-${custom.reference}`, name: custom.product, price: quoteSubtotal(custom) / custom.total, qty: custom.total, size: 'Mixed sizes', color: `${custom.colour} · ${custom.material}`, image: custom.image, custom };
-    const samples: Order[] = [2, 4, 5].map((stage, index) => {
-      const createdAt = new Date(Date.now() - (7 + index) * 86400000).toISOString();
-      const items = index === 2 ? [made] : [standard];
-      return { reference: `DEMO-ORDER-00${index + 1}`, createdAt, items, address: sampleAddress, ...cartTotals(items, shippingCfg), stage, updates: Array.from({ length: stage + 1 }, (_, i) => ({ stage: i, at: new Date(new Date(createdAt).getTime() + i * 86400000).toISOString() })) };
-    });
-    const saved = saveTrade({ orders: [...trade.orders, ...samples.filter(o => !trade.orders.some(old => old.reference === o.reference))], enquiries: trade.enquiries.some(e => e.reference === custom.reference) ? trade.enquiries.map(e => e.reference === custom.reference ? { ...e, orderRef: e.orderRef || custom.orderRef } : e) : [...trade.enquiries, custom] });
-    if (saved) setNotice('Sample purchase journeys added to this browser.');
   }
   async function refreshServerEnquiries() {
     if (!authUser) return;
@@ -2496,17 +2747,29 @@ function StorefrontApp() {
       <div className="mx-auto flex h-22 max-w-[1500px] items-center justify-between gap-8 px-5 md:px-10 lg:px-16">
         <button onClick={() => navigate('Home')} aria-label="MANOC home" className="min-h-11 text-[33px] font-black tracking-[-2px]">MANOC<span className="ml-0.5 align-top text-sm">®</span></button>
         <nav className="hidden items-center gap-5 xl:flex" aria-label="Main navigation">{(['Home', 'Shop', 'Explore Designs', 'Categories', 'Customise Your Design', 'About'] as Page[]).map(item => <button key={item} onClick={() => navigate(item)} className={`min-h-11 border-b text-sm transition-colors hover:border-stone-600 ${page === item || (page === 'Design Preview' && item === 'Explore Designs') ? 'border-[#30352b]' : 'border-transparent'}`}>{item === 'Customise Your Design' ? 'Create Your Own' : item}</button>)}</nav>
-        <div className="flex items-center gap-1 md:gap-3">{(['search', 'user', 'bag'] as IconName[]).map((name, i) => <button key={name} aria-label={['Search products', `Customer account, ${unread} new updates`, `Shopping bag, ${count} items`][i]} onClick={() => name === 'search' ? setDialog('search') : openPage(name === 'user' ? customer.signedIn ? 'Profile' : 'Login' : 'Cart')} className="relative flex min-h-11 min-w-11 items-center justify-center focus-visible:ring-2"><Icon name={name} />{((name === 'bag' && count > 0) || (name === 'user' && unread > 0 && customer.updates)) && <span className="absolute -right-1 top-0 flex h-5 min-w-5 items-center justify-center rounded-full bg-stone-800 px-1 text-xs text-white">{name === 'bag' ? count : unread}</span>}</button>)}<button className="flex min-h-11 min-w-11 items-center justify-center xl:hidden" aria-label="Toggle navigation" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name={menu ? 'close' : 'menu'} /></button></div>
+        <div className="flex items-center gap-1 md:gap-3">{(['search', 'user', 'bag'] as IconName[]).map((name, i) => <button key={name} aria-label={['Search products', `Customer account, ${unread} new updates`, `Shopping bag, ${count} items`][i]} onClick={() => name === 'search' ? setDialog('search') : openPage(name === 'user' ? authUser ? 'Profile' : 'Login' : 'Cart')} className="relative flex min-h-11 min-w-11 items-center justify-center focus-visible:ring-2"><Icon name={name} />{((name === 'bag' && count > 0) || (name === 'user' && unread > 0 && customer.updates)) && <span className="absolute -right-1 top-0 flex h-5 min-w-5 items-center justify-center rounded-full bg-stone-800 px-1 text-xs text-white">{name === 'bag' ? count : unread}</span>}</button>)}<button className="flex min-h-11 min-w-11 items-center justify-center xl:hidden" aria-label="Toggle navigation" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name={menu ? 'close' : 'menu'} /></button></div>
       </div>
       {menu && <nav className="flex flex-col border-t border-stone-200 px-6 pb-5 xl:hidden" aria-label="Mobile navigation">{(['Home', 'Shop', 'Explore Designs', 'Categories', 'Customise Your Design', 'About', 'Bulk Orders', 'Contact', 'Profile'] as Page[]).map(item => <button key={item} className="min-h-12 text-left text-sm" onClick={() => navigate(item)}>{item === 'Profile' ? 'My Account' : item === 'Customise Your Design' ? 'Create Your Own' : item}</button>)}</nav>}
     </header>
     {catalogError && <div role="alert" className="flex flex-wrap items-center justify-center gap-4 border-b border-red-300 bg-red-50 px-5 py-3 text-sm text-red-900"><span>{catalogError}</span><button type="button" onClick={() => void loadCatalog()} className="underline font-medium">Retry loading catalogue</button></div>}
-    {unread > 0 && customer.updates && <div className="flex flex-wrap items-center justify-center gap-x-4 border-b border-stone-200 bg-[#eeede6] px-5 py-2 text-sm"><span>You have {unread} new enquiry {unread === 1 ? 'update' : 'updates'} in your demo account.</span><button onClick={() => openEnquiry(trade.enquiries.find(e => e.unread)!.reference)} className="min-h-11 underline underline-offset-4">View updates <span aria-hidden="true">↗</span></button></div>}
+    {unread > 0 && customer.updates && <div className="flex flex-wrap items-center justify-center gap-x-4 border-b border-stone-200 bg-[#eeede6] px-5 py-2 text-sm"><span>You have {unread} new enquiry {unread === 1 ? 'update' : 'updates'}.</span><button onClick={() => openEnquiry(trade.enquiries.find(e => e.unread)!.reference)} className="min-h-11 underline underline-offset-4">View updates <span aria-hidden="true">↗</span></button></div>}
 
     <main>
       {page === 'Explore Designs' && <ExploreDesigns designs={readyDesigns} open={(design, product) => { window.location.hash = `design-preview/${design.id}${product && product !== 'All products' ? `/${product.toLowerCase().replace(/ /g, '-')}` : ''}`; window.scrollTo({ top: 0 }); }} />}
       {page === 'Design Preview' && (readyDesigns.find(d => d.id === routeRef || d.designId === routeRef) ? <DesignPurchase key={`${routeRef}-${designProduct}`} initialProduct={designProduct} allDesigns={readyDesigns} design={readyDesigns.find(d => d.id === routeRef || d.designId === routeRef)!} add={addReadyDesign} browse={() => openPage('Explore Designs')} /> : catalogLoading ? <section className="mx-auto max-w-4xl px-5 py-16 text-sm text-stone-600">Loading design details…</section> : <section className="mx-auto max-w-4xl px-5 py-16"><h1 className="text-4xl tracking-tight">That design isn’t in the archive.</h1><p className="mt-5 text-sm text-stone-600">It may no longer be available. Explore the current collection to find your next favourite.</p><button onClick={() => openPage('Explore Designs')} className={`${button} mt-7`}>Explore Designs <Icon name="arrow" /></button></section>)}
-      {['Login', 'Sign Up', 'Forgot Password', 'Reset Password'].includes(page) && <AccountView page={page} customer={customer} save={saveCustomer} open={openPage} />}
+      {['Login', 'Sign Up', 'Forgot Password', 'Reset Password'].includes(page) && (
+        <AccountView
+          page={page}
+          customer={customer}
+          save={saveCustomer}
+          open={openPage}
+          onAuthSuccess={() => {
+            const target = returnAfterAuthRef.current;
+            returnAfterAuthRef.current = null;
+            openPage(target || 'Profile');
+          }}
+        />
+      )}
       {['Bulk Orders', 'Contact'].includes(page) && (
         <SupportPage
           key={`${page}-${routeRef}`}
@@ -2549,7 +2812,7 @@ function StorefrontApp() {
                   items={pendingCustomCheckout.quote.items.map((qi) => ({
                     key: qi.id,
                     name: qi.label,
-                    image: '/images/manoc-printed-campaign.png',
+                    image: '',
                     price: Number(qi.unitPrice),
                     qty: qi.quantity,
                     size: 'Quoted batch',
@@ -2604,10 +2867,7 @@ function StorefrontApp() {
             onViewOrder={(orderNumber) => openPage('Order Confirmation', orderNumber)}
           />
         ) : (
-          <EnquiriesView entries={trade.enquiries} activeRef={routeRef} open={openEnquiry} update={entry => { saveTrade({ ...trade, enquiries: trade.enquiries.map(e => e.reference === entry.reference ? entry : e) }); }} loadSamples={() => {
-            const samples = sampleEnquiries().filter(e => !trade.enquiries.some(old => old.reference === e.reference));
-            if (saveTrade({ ...trade, enquiries: [...trade.enquiries, ...samples] })) openPage('My Enquiries', 'DEMO-ENQ-001');
-          }} order={quotedCheckout} newEnquiry={() => navigate('Customise Your Design')} />
+          <EnquiriesView entries={trade.enquiries} activeRef={routeRef} open={openEnquiry} update={entry => { saveTrade({ ...trade, enquiries: trade.enquiries.map(e => e.reference === entry.reference ? entry : e) }); }} order={quotedCheckout} newEnquiry={() => navigate('Customise Your Design')} />
         ))}
         {page === 'Enquiry Confirmation' && (() => {
           const serverEnq = authUser ? serverEnquiries.find((e) => e.id === routeRef || e.enquiryNumber === routeRef) : undefined;
@@ -2635,7 +2895,7 @@ function StorefrontApp() {
             </div>
           );
         })()}
-        {page === 'My Orders' && <><div className="flex flex-wrap items-end justify-between gap-5"><div><p className="mb-3 text-xs tracking-widest text-stone-600">YOUR MANOC / ORDER HISTORY</p><h1 className="text-4xl font-medium tracking-tight md:text-5xl">Your everyday, on record.</h1></div>{authUser ? <button className={secondaryButton} onClick={() => void refreshOrdersList()}>Refresh orders</button> : <button className={secondaryButton} onClick={loadOrderSamples}>Load sample journeys</button>}</div><p className="mt-4 text-sm leading-7 text-stone-600">{authUser ? 'Live orders synced from your MANOC account.' : 'Sign in to view your persisted MANOC orders.'}</p><div className="mt-9 space-y-4">{ordersLoading ? <p className="text-sm text-stone-600">Loading your orders…</p> : displayedOrders.length ? displayedOrders.map(order => <button key={order.reference} onClick={() => openPage('Order Confirmation', order.reference)} className="flex w-full flex-wrap items-center justify-between gap-5 border border-stone-200 p-6 text-left hover:bg-stone-100 focus-visible:ring-2"><div><p className="text-sm font-medium">{order.reference}</p><p className="mt-2 text-sm leading-6 text-stone-600">{new Date(order.createdAt).toLocaleDateString()} · {order.items.reduce((s, i) => s + i.qty, 0)} pieces</p><p className="mt-2 text-sm">{order.items.map(i => i.name).join(', ')}</p></div><div className="flex flex-wrap items-center gap-5"><span className="border border-stone-300 bg-[#eeede6] px-3 py-2 text-xs">{order.statusLabel === 'CANCELLED' ? 'Cancelled' : orderStages[order.stage || 0]}</span><span className="text-sm">{money(order.total)} · COD</span><Icon name="arrow" /></div></button>) : <div className="border border-dashed border-stone-300 p-8"><p className="font-serif text-3xl italic">Your everyday story starts here.</p><p className="mt-4 text-sm leading-7 text-stone-600">No orders yet. Your first purchase or accepted custom quotation will appear here after checkout.</p><button className={`${button} mt-5`} onClick={() => navigate('Shop')}>Discover the collection</button></div>}</div></>}
+        {page === 'My Orders' && <><div className="flex flex-wrap items-end justify-between gap-5"><div><p className="mb-3 text-xs tracking-widest text-stone-600">YOUR MANOC / ORDER HISTORY</p><h1 className="text-4xl font-medium tracking-tight md:text-5xl">Your everyday, on record.</h1></div>{authUser && <button className={secondaryButton} onClick={() => void refreshOrdersList()}>Refresh orders</button>}</div><p className="mt-4 text-sm leading-7 text-stone-600">{authUser ? 'Live orders synced from your MANOC account.' : 'Sign in to view your persisted MANOC orders.'}</p><div className="mt-9 space-y-4">{ordersLoading ? <p className="text-sm text-stone-600">Loading your orders…</p> : displayedOrders.length ? displayedOrders.map(order => <button key={order.reference} onClick={() => openPage('Order Confirmation', order.reference)} className="flex w-full flex-wrap items-center justify-between gap-5 border border-stone-200 p-6 text-left hover:bg-stone-100 focus-visible:ring-2"><div><p className="text-sm font-medium">{order.reference}</p><p className="mt-2 text-sm leading-6 text-stone-600">{new Date(order.createdAt).toLocaleDateString()} · {order.items.reduce((s, i) => s + i.qty, 0)} pieces</p><p className="mt-2 text-sm">{order.items.map(i => i.name).join(', ')}</p></div><div className="flex flex-wrap items-center gap-5"><span className="border border-stone-300 bg-[#eeede6] px-3 py-2 text-xs">{order.statusLabel === 'CANCELLED' ? 'Cancelled' : orderStages[order.stage || 0]}</span><span className="text-sm">{money(order.total)} · COD</span><Icon name="arrow" /></div></button>) : <div className="border border-dashed border-stone-300 p-8"><p className="font-serif text-3xl italic">Your everyday story starts here.</p><p className="mt-4 text-sm leading-7 text-stone-600">No orders yet. Your first purchase or accepted custom quotation will appear here after checkout.</p><button className={`${button} mt-5`} onClick={() => navigate('Shop')}>Discover the collection</button></div>}</div></>}
         {page === 'Order Confirmation' && shownOrder && <OrderTracking order={shownOrder} canceling={cancelingOrder} cancelOrder={shownOrder.id ? (reason) => { void handleCancelOrder(shownOrder.id!, reason); } : undefined} contact={() => openPage('Contact', shownOrder.reference)} />}
         {page === 'Order Confirmation' && (shownOrder ? <div className="mx-auto max-w-5xl"><div className="mb-9 bg-[#eeede6] p-7 md:p-10"><Icon name="check" /><p className="mb-3 mt-6 text-xs tracking-widest">THANK YOU FOR MAKING IT MANOC</p><h1 className="text-4xl font-medium tracking-tight">{shownOrder.statusLabel === 'CANCELLED' ? 'Order cancelled.' : 'Your order is confirmed.'}</h1><p className="mt-5 text-sm leading-7 text-stone-600">Order {shownOrder.reference} · {new Date(shownOrder.createdAt).toLocaleString()}</p></div><div className="grid gap-9 md:grid-cols-[1.2fr_0.8fr]"><div className="min-w-0"><h2 className="text-2xl">Your order</h2>{shownOrder.items.map(item => <CartLine key={item.key} item={item} productList={catalogProducts} />)}{shownOrder.items.filter(i => i.custom).map(i => <button key={i.key} className="min-h-11 text-sm underline" onClick={() => openEnquiry(i.custom!.reference)}>View linked enquiry {i.custom!.reference}</button>)}</div><div className="min-w-0"><h2 className="text-xl">Delivery details</h2><address className="mt-4 text-sm not-italic leading-7 text-stone-600">{shownOrder.address.name}<br />{shownOrder.address.address}<br />{shownOrder.address.city}, {shownOrder.address.state} {shownOrder.address.pin}<br />{shownOrder.address.landmark && <>{shownOrder.address.landmark}<br /></>}{shownOrder.address.mobile}<br />{shownOrder.address.email}</address><div className="my-6 border-y border-stone-200 py-5 text-sm"><p className="font-medium">Cash on Delivery</p><p className="mt-2 text-stone-600">Amount payable: {money(shownOrder.total)} · {shownOrder.paymentStatus ?? 'PENDING'}</p></div><div className="space-y-4 text-sm"><div className="flex justify-between"><span>Subtotal</span><span>{money(shownOrder.subtotal)}</span></div><div className="flex justify-between text-stone-600"><span>Delivery</span><span>{shownOrder.shipping ? money(shownOrder.shipping) : 'Complimentary'}</span></div><div className="flex justify-between border-t border-stone-300 pt-5 text-lg font-medium"><span>Total <span className="text-xs font-normal">INR</span></span><span>{money(shownOrder.total)}</span></div></div></div></div><div className="mt-9 flex flex-wrap gap-4"><button className={button} onClick={() => navigate('Shop')}>Continue Shopping <Icon name="arrow" /></button><button className="min-h-12 px-4 text-sm underline" onClick={() => openPage('My Orders')}>View My Orders</button></div></div> : <div className="border border-stone-200 p-8"><h1 className="text-3xl">Order not found.</h1><button className={`${button} mt-6`} onClick={() => openPage('My Orders')}>View My Orders</button></div>)}
       </section>}
@@ -2658,10 +2918,10 @@ function StorefrontApp() {
           <div className="mb-8"><p className="mb-3 text-xs tracking-[0.18em] text-stone-600">FIND YOUR EVERYDAY</p><h2 className="text-3xl font-medium tracking-tight md:text-4xl">Four ways to make it yours.</h2></div>
           <div className="grid grid-cols-2 gap-5 lg:grid-cols-4 lg:gap-7">
             {[
-              { name: 'T-shirts', caption: 'Your new daily uniform', image: catalogProducts.find((p) => p.category === 'T-shirts')?.imageUrl ?? '/images/manoc-printed-campaign.png' },
-              { name: 'Pants', caption: 'Room to move. Made to live in.', image: catalogProducts.find((p) => p.category === 'Pants')?.imageUrl ?? 'https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?auto=format&fit=crop&w=650&q=85' },
-              { name: 'Mouse pads', caption: 'A little personality for your desk', image: catalogProducts.find((p) => p.category === 'Mouse pads')?.imageUrl ?? 'https://images.unsplash.com/photo-1527864550417-7fd91fc51a46?auto=format&fit=crop&w=650&q=85' },
-              { name: 'Mugs', caption: 'Make your morning a little more you', image: catalogProducts.find((p) => p.category === 'Mugs')?.imageUrl ?? 'https://images.unsplash.com/photo-1514228742587-6b1558fcca3d?auto=format&fit=crop&w=650&q=85' },
+              { name: 'T-shirts', caption: 'Your new daily uniform', image: catalogProducts.find((p) => p.category === 'T-shirts')?.imageUrl ?? '' },
+              { name: 'Pants', caption: 'Room to move. Made to live in.', image: catalogProducts.find((p) => p.category === 'Pants')?.imageUrl ?? '' },
+              { name: 'Mouse pads', caption: 'A little personality for your desk', image: catalogProducts.find((p) => p.category === 'Mouse pads')?.imageUrl ?? '' },
+              { name: 'Mugs', caption: 'Make your morning a little more you', image: catalogProducts.find((p) => p.category === 'Mugs')?.imageUrl ?? '' },
             ].map(cat => <button key={cat.name} onClick={() => navigate('Shop', cat.name)} className="group min-w-0 text-left focus-visible:outline-2 focus-visible:outline-offset-4">
               <div className="aspect-[4/3.7] overflow-hidden bg-stone-200"><Photo src={cat.image} alt={`Explore MANOC ${cat.name.toLowerCase()}`} className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105 motion-reduce:transform-none motion-reduce:transition-none" /></div>
               <div className="mt-4 flex min-h-11 items-center justify-between gap-3"><h3 className="text-xl font-medium tracking-tight">{cat.name === 'Mouse pads' ? 'Mouse Pads' : cat.name}</h3><Icon name="arrow" /></div>
@@ -2750,8 +3010,12 @@ function StorefrontApp() {
           initialProduct={customContext}
           productList={catalogProducts}
           isAuthenticated={Boolean(authUser)}
+          authLoading={authLoading}
           defaultContact={authUser ? { name: authUser.name, email: authUser.email } : undefined}
-          onLoginRequired={() => openPage('Login')}
+          onLoginRequired={() => {
+            returnAfterAuthRef.current = 'Customise Your Design';
+            openPage('Login');
+          }}
           onServerSubmitted={(created) => {
             setServerEnquiries((prev) => [
               {

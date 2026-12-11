@@ -1,7 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { DesignStatus, ProductStatus } from '../common/enums/domain.enums';
+import { CatalogCacheService } from '../common/services/catalog-cache.service';
 import { slugify } from '../common/utils/slug.util';
 import { PrismaService } from '../database/prisma.service';
 import { CreateDesignDto, DesignQueryDto, UpdateDesignDto } from './dto/design.dto';
@@ -11,9 +12,12 @@ export class DesignsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditLogs: AuditLogsService,
+    @Optional() private readonly cache?: CatalogCacheService,
   ) {}
 
   async findPublicAll(query: DesignQueryDto) {
+    const cacheKey = `designs:public:list:${JSON.stringify(query)}`;
+    const compute = async () => {
     const { page, limit, search, category, productId } = query;
     const skip = (page - 1) * limit;
 
@@ -95,6 +99,9 @@ export class DesignsService {
         totalPages: Math.max(1, Math.ceil(total / limit)),
       },
     };
+    };
+
+    return this.cache ? this.cache.getOrSet(cacheKey, 60, compute) : compute();
   }
 
   async findPublicById(id: string) {
@@ -141,6 +148,7 @@ export class DesignsService {
   }
 
   async findCompatibleForProduct(productId: string) {
+    const compute = async () => {
     const product = await this.prisma.product.findFirst({
       where: {
         id: productId,
@@ -184,6 +192,11 @@ export class DesignsService {
         height: Number(cs.printSize.height),
       })),
     }));
+    };
+
+    return this.cache
+      ? this.cache.getOrSet(`designs:public:compatible:${productId}`, 60, compute)
+      : compute();
   }
 
   async findAdminAll(query: DesignQueryDto) {
@@ -296,6 +309,8 @@ export class DesignsService {
         tx,
       );
 
+      this.cache?.invalidatePrefix('designs:');
+      this.cache?.invalidatePrefix('products:');
       return design;
     });
   }
@@ -364,6 +379,8 @@ export class DesignsService {
         tx,
       );
 
+      this.cache?.invalidatePrefix('designs:');
+      this.cache?.invalidatePrefix('products:');
       return updated;
     });
   }
@@ -395,6 +412,8 @@ export class DesignsService {
         tx,
       );
 
+      this.cache?.invalidatePrefix('designs:');
+      this.cache?.invalidatePrefix('products:');
       return { archived: true };
     });
   }

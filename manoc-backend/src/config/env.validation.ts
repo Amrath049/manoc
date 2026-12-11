@@ -52,6 +52,10 @@ export class EnvironmentVariables {
 
   @IsString()
   @IsOptional()
+  CORS_ORIGINS?: string;
+
+  @IsString()
+  @IsOptional()
   FRONTEND_URL: string = 'http://localhost:5173';
 
   @IsString()
@@ -73,6 +77,10 @@ export class EnvironmentVariables {
   @IsString()
   @IsOptional()
   R2_BUCKET_NAME?: string;
+
+  @IsString()
+  @IsOptional()
+  R2_PRIVATE_BUCKET_NAME?: string;
 
   @IsString()
   @IsOptional()

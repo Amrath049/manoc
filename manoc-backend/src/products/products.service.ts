@@ -1,7 +1,8 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { ProductStatus } from '../common/enums/domain.enums';
+import { CatalogCacheService } from '../common/services/catalog-cache.service';
 import { slugify } from '../common/utils/slug.util';
 import { PrismaService } from '../database/prisma.service';
 import { CreateProductDto, ProductQueryDto, UpdateProductDto } from './dto/product.dto';
@@ -11,9 +12,12 @@ export class ProductsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditLogs: AuditLogsService,
+    @Optional() private readonly cache?: CatalogCacheService,
   ) {}
 
   async findPublicAll(query: ProductQueryDto) {
+    const cacheKey = `products:public:list:${JSON.stringify(query)}`;
+    const compute = async () => {
     const { page, limit, search, category, minPrice, maxPrice, inStock, isCustomizable, allowCustomerUploads, sortBy, sortOrder } = query;
     const skip = (page - 1) * limit;
 
@@ -146,9 +150,13 @@ export class ProductsService {
         totalPages: Math.max(1, Math.ceil(total / limit)),
       },
     };
+    };
+
+    return this.cache ? this.cache.getOrSet(cacheKey, 45, compute) : compute();
   }
 
   async findPublicBySlug(slug: string) {
+    const compute = async () => {
     const product = await this.prisma.product.findFirst({
       where: {
         slug,
@@ -238,6 +246,11 @@ export class ProductsService {
         availableStock: Math.max(0, v.stockQuantity - v.reservedQuantity),
       })),
     };
+    };
+
+    return this.cache
+      ? this.cache.getOrSet(`products:public:slug:${slug}`, 45, compute)
+      : compute();
   }
 
   async findAdminAll(query: ProductQueryDto) {
@@ -416,6 +429,7 @@ export class ProductsService {
         tx,
       );
 
+      this.cache?.invalidatePrefix('products:');
       return product;
     });
   }
@@ -493,6 +507,7 @@ export class ProductsService {
         tx,
       );
 
+      this.cache?.invalidatePrefix('products:');
       return updated;
     });
   }
@@ -524,6 +539,7 @@ export class ProductsService {
         tx,
       );
 
+      this.cache?.invalidatePrefix('products:');
       return { archived: true };
     });
   }

@@ -102,7 +102,6 @@ export class AuthService {
         isActive: true,
       },
     });
-    console.log({ user });
 
     if (!user) {
       throw new UnauthorizedException("Invalid email or password");

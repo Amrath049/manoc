@@ -105,22 +105,21 @@ Manoc-Website/
 - [x] `ConversationsModule` (polling-based enquiry & order messaging with strict ownership checks, `?after=` cursor, auto `readAt` updates, private attachment validation)
 - [x] Integrated Customer Storefront (`CustomStudio` private upload + submit, `Bulk Orders`/`Contact` live enquiries, `My Enquiries` + quotation accept/reject + conversation, `Custom Order` conversion) and Admin Panel (`Enquiries` + `EnquiryDetailPage` artwork review + versioned quotation builder + `Messages`)
 
-### Phase 7 — Production, Shipments, Inventory & Dashboard
-- [ ] `ProductionModule` (6-stage production board independent of customer order status)
-- [ ] `ShipmentsModule` (manual courier/tracking updates & COD collection tracking)
-- [ ] Full `InventoryModule` (movement ledger, manual adjustments, low-stock alerts, cancellation release)
-- [ ] `DashboardModule` (live aggregated metrics, chart series, production overview, pending enquiries)
-- [ ] Admin `Customers` and `Settings` pages connected to backend
+### Phase 7 — Production, Shipments, Inventory & Dashboard *(Completed)*
+- [x] `ProductionModule` (6-stage production board independent of customer order status, fulfillment sync, printable specs & private artwork access)
+- [x] `ShipmentsModule` (manual courier/tracking creation, delivery status sync, fulfillment stock deduction, COD payment confirmation)
+- [x] Full `InventoryModule` (movement ledger, manual adjustments guarded against reserved stock, low-stock alerts, shared fulfillment deduction & cancellation release)
+- [x] `DashboardModule` (live aggregated KPIs, 14-day chart series, 6-stage production overview, pending enquiries & low-stock alerts)
+- [x] Admin `Orders`, `Order Details`, `Quotations`, `Customers`, `Settings`, and Admin team accounts connected to backend APIs
 
-### Phase 8 — Audit Logs, Security Hardening, Caching & Testing
-- [ ] `AuditLogsModule` (transactional append-only audit writes + read-only Admin Audit Logs page)
-- [ ] Rate limiting (`@nestjs/throttler`) on auth & upload endpoints, Helmet headers, CORS lockdown
-- [ ] Selective caching for public catalogue + invalidation on admin mutations
-- [ ] Unit tests + E2E tests covering Auth, Catalogue, Customization validation, Checkout concurrency/idempotency, Quotation versioning/conversion, and Ownership/RBAC security
+### Phase 8 — Audit Logs, Security Hardening, Caching & Testing *(Completed)*
+- [x] `AuditLogsModule` (transactional append-only audit writes with sensitive-key redaction + read-only `GET /admin/audit-logs` & `AuditLogsPage`)
+- [x] Rate limiting (`@nestjs/throttler`) on auth, enquiry & upload endpoints, Helmet headers, strict CORS & validation pipes, and removal of debug auth log
+- [x] Selective in-memory TTL + deterministic prefix-invalidation caching (`CatalogCacheService`) for public categories, products, designs, and settings
+- [x] Expanded unit tests + Supertest E2E suite covering Auth guards, validation, RBAC (`CUSTOMER` blocked with `403` on admin/audit endpoints), Checkout idempotency, Quotation versioning/conversion, Production, Shipments & Inventory
 
-### Phase 9 — Deployment
-- [ ] Deploy PostgreSQL on Aiven & run production Prisma migrations
-- [ ] Configure Cloudflare R2 bucket, CORS, and public/private prefixes
-- [ ] Deploy NestJS backend to Render & verify `/api/v1/health`
-- [ ] Deploy `manoc-website` and `manoc-admin` to Vercel
-- [ ] Run end-to-end production smoke tests across Workflows A, B, and C
+### Phase 9 — Deployment Preparation & Verification
+- [x] Aiven PostgreSQL connected and Prisma migrations up to date (`prisma migrate status` / `deploy`)
+- [x] Cloudflare R2 dual-bucket (`manoc-assets` public + `manoc-private` private) configured and verified live
+- [x] Production deployment blueprints & SPA configs added (`render.yaml`, `manoc-website/vercel.json`, `manoc-admin/vercel.json`, `DEPLOYMENT.md`)
+- [ ] Push to Render & Vercel dashboards with production env vars (`FRONTEND_URL`, `ADMIN_URL`, `VITE_API_BASE_URL`, `JWT_*_SECRET`, `R2_*`) and verify live domain CORS preflight & smoke checks

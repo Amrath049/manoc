@@ -1,7 +1,8 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { InventoryMovementType } from '../common/enums/domain.enums';
+import { CatalogCacheService } from '../common/services/catalog-cache.service';
 import { PrismaService } from '../database/prisma.service';
 import {
   AdminInventoryQueryDto,
@@ -21,6 +22,7 @@ export class InventoryService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditLogs: AuditLogsService,
+    @Optional() private readonly cache?: CatalogCacheService,
   ) {}
 
   async listInventory(query: AdminInventoryQueryDto) {
@@ -195,6 +197,7 @@ export class InventoryService {
         tx,
       );
 
+      this.cache?.invalidatePrefix('products:');
       return movement;
     });
   }

@@ -8,6 +8,7 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { OptionalAuth } from '../common/decorators/optional-auth.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -28,6 +29,7 @@ export class EnquiriesController {
   constructor(private readonly enquiriesService: EnquiriesService) {}
 
   @OptionalAuth()
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @Post('enquiries')
   createEnquiry(
     @CurrentUser() user: AuthenticatedUser | null,

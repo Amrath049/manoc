@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import { CatalogCacheService } from '../common/services/catalog-cache.service';
 import { PrismaService } from '../database/prisma.service';
 import { UpdateAdminSettingsDto } from './dto/settings.dto';
 
@@ -18,39 +19,44 @@ export class SettingsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditLogs: AuditLogsService,
+    @Optional() private readonly cache?: CatalogCacheService,
   ) {}
 
   async getPublicSettings() {
-    const rows = await this.prisma.systemSetting.findMany({
-      where: {
-        key: { in: ['shipping', 'cod', 'contact_details', 'general'] },
-      },
-    });
+    const compute = async () => {
+      const rows = await this.prisma.systemSetting.findMany({
+        where: {
+          key: { in: ['shipping', 'cod', 'contact_details', 'general'] },
+        },
+      });
 
-    const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
-    const shipping = (map.shipping ?? {}) as Record<string, unknown>;
-    const cod = (map.cod ?? {}) as Record<string, unknown>;
-    const contact = (map.contact_details ?? {}) as Record<string, unknown>;
-    const general = (map.general ?? {}) as Record<string, unknown>;
+      const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+      const shipping = (map.shipping ?? {}) as Record<string, unknown>;
+      const cod = (map.cod ?? {}) as Record<string, unknown>;
+      const contact = (map.contact_details ?? {}) as Record<string, unknown>;
+      const general = (map.general ?? {}) as Record<string, unknown>;
 
-    return {
-      currency: typeof general.currency === 'string' ? general.currency : 'INR',
-      shipping: {
-        defaultShippingCharge: Number(shipping.defaultShippingCharge ?? 80),
-        freeShippingThreshold: Number(shipping.freeShippingThreshold ?? 2000),
-        dispatchTime: String(shipping.dispatchTime ?? '3–5 business days'),
-      },
-      cod: {
-        enabled: cod.enabled !== false,
-        maxOrderValue: Number(cod.maxOrderValue ?? 10000),
-      },
-      contact: {
-        phone: String(contact.phone ?? ''),
-        whatsapp: String(contact.whatsapp ?? ''),
-        supportEmail: String(contact.supportEmail ?? ''),
-        businessHours: String(contact.businessHours ?? ''),
-      },
+      return {
+        currency: typeof general.currency === 'string' ? general.currency : 'INR',
+        shipping: {
+          defaultShippingCharge: Number(shipping.defaultShippingCharge ?? 80),
+          freeShippingThreshold: Number(shipping.freeShippingThreshold ?? 2000),
+          dispatchTime: String(shipping.dispatchTime ?? '3–5 business days'),
+        },
+        cod: {
+          enabled: cod.enabled !== false,
+          maxOrderValue: Number(cod.maxOrderValue ?? 10000),
+        },
+        contact: {
+          phone: String(contact.phone ?? ''),
+          whatsapp: String(contact.whatsapp ?? ''),
+          supportEmail: String(contact.supportEmail ?? ''),
+          businessHours: String(contact.businessHours ?? ''),
+        },
+      };
     };
+
+    return this.cache ? this.cache.getOrSet('settings:public', 60, compute) : compute();
   }
 
   async getAdminSettings() {
@@ -124,6 +130,7 @@ export class SettingsService {
       );
     });
 
+    this.cache?.invalidatePrefix('settings:');
     return this.getAdminSettings();
   }
 }

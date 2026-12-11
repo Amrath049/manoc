@@ -258,9 +258,7 @@ function extractAttributesForUi(attributes: ApiProductAttribute[] = []) {
 
 export function mapApiProductCardToUiProduct(card: ApiProductCard): UiProduct {
   const { colorEntries, materialNames, sizes } = extractAttributesForUi(card.attributes);
-  const imageUrl =
-    card.primaryImage ??
-    'https://images.unsplash.com/photo-1583743814966-8936f5b7be1a?auto=format&fit=crop&w=1000&q=80';
+  const imageUrl = card.primaryImage ?? '';
 
   return {
     id: card.id,
@@ -307,9 +305,7 @@ export function mapApiProductDetailToUiProduct(detail: ApiProductDetail): UiProd
   const gallery = detail.images
     .map((img) => img.fileAsset?.publicUrl)
     .filter((u): u is string => Boolean(u));
-  const fallbackImg =
-    gallery[0] ??
-    'https://images.unsplash.com/photo-1583743814966-8936f5b7be1a?auto=format&fit=crop&w=1000&q=80';
+  const fallbackImg = gallery[0] ?? '';
 
   return {
     id: detail.id,

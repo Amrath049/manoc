@@ -1,6 +1,7 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { ProductStatus } from '../common/enums/domain.enums';
+import { CatalogCacheService } from '../common/services/catalog-cache.service';
 import { slugify } from '../common/utils/slug.util';
 import { PrismaService } from '../database/prisma.service';
 import { CreateCategoryDto, UpdateCategoryDto } from './dto/category.dto';
@@ -10,31 +11,35 @@ export class CategoriesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditLogs: AuditLogsService,
+    @Optional() private readonly cache?: CatalogCacheService,
   ) {}
 
   async findPublicAll() {
-    return this.prisma.category.findMany({
-      where: { isActive: true },
-      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-      select: {
-        id: true,
-        name: true,
-        slug: true,
-        description: true,
-        parentId: true,
-        sortOrder: true,
-        imageAsset: {
-          select: { id: true, publicUrl: true },
-        },
-        _count: {
-          select: {
-            products: {
-              where: { status: ProductStatus.ACTIVE, deletedAt: null },
+    const compute = () =>
+      this.prisma.category.findMany({
+        where: { isActive: true },
+        orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          description: true,
+          parentId: true,
+          sortOrder: true,
+          imageAsset: {
+            select: { id: true, publicUrl: true },
+          },
+          _count: {
+            select: {
+              products: {
+                where: { status: ProductStatus.ACTIVE, deletedAt: null },
+              },
             },
           },
         },
-      },
-    });
+      });
+
+    return this.cache ? this.cache.getOrSet('categories:public:all', 60, compute) : compute();
   }
 
   async findPublicBySlug(slug: string) {
@@ -109,6 +114,8 @@ export class CategoriesService {
         tx,
       );
 
+      this.cache?.invalidatePrefix('categories:');
+      this.cache?.invalidatePrefix('products:');
       return created;
     });
   }
@@ -146,6 +153,8 @@ export class CategoriesService {
         tx,
       );
 
+      this.cache?.invalidatePrefix('categories:');
+      this.cache?.invalidatePrefix('products:');
       return updated;
     });
   }
@@ -174,6 +183,8 @@ export class CategoriesService {
         },
         tx,
       );
+      this.cache?.invalidatePrefix('categories:');
+      this.cache?.invalidatePrefix('products:');
       return { deleted: true };
     });
   }

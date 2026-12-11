@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { apiRequest, getStoredTokens, setStoredTokens } from '../lib/api';
+import { ApiError, apiRequest, getStoredTokens, setStoredTokens } from '../lib/api';
 
 export interface AuthUser {
   id: string;
@@ -32,6 +32,25 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
+let bootstrapSessionPromise: Promise<AuthUser | null> | null = null;
+
+async function fetchCurrentUserOnce(): Promise<AuthUser | null> {
+  if (bootstrapSessionPromise) return bootstrapSessionPromise;
+  bootstrapSessionPromise = apiRequest<AuthUser>('/auth/me')
+    .then((res) => res.data)
+    .catch((err) => {
+      if (err instanceof ApiError && (err.statusCode === 401 || err.statusCode === 403)) {
+        setStoredTokens(null);
+        return null;
+      }
+      throw err;
+    })
+    .finally(() => {
+      bootstrapSessionPromise = null;
+    });
+  return bootstrapSessionPromise;
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
@@ -41,25 +60,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const tokens = getStoredTokens();
     if (!tokens) {
       setLoading(false);
-      return;
+    } else {
+      fetchCurrentUserOnce()
+        .then((loadedUser) => {
+          if (active) setUser(loadedUser);
+        })
+        .catch(() => {
+          // Keep existing tokens on transient network errors (e.g. backend restart)
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
     }
 
-    apiRequest<AuthUser>('/auth/me')
-      .then((res) => {
-        if (active) setUser(res.data);
-      })
-      .catch(() => {
-        if (active) {
-          setStoredTokens(null);
-          setUser(null);
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    const onCleared = () => {
+      if (active) setUser(null);
+    };
+    const onFocus = () => {
+      if (!active || user) return;
+      const stored = getStoredTokens();
+      if (!stored) return;
+      fetchCurrentUserOnce()
+        .then((loadedUser) => {
+          if (active && loadedUser) setUser(loadedUser);
+        })
+        .catch(() => {});
+    };
 
+    window.addEventListener('manoc-auth-cleared', onCleared);
+    window.addEventListener('focus', onFocus);
     return () => {
       active = false;
+      window.removeEventListener('manoc-auth-cleared', onCleared);
+      window.removeEventListener('focus', onFocus);
     };
   }, []);
 

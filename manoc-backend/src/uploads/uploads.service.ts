@@ -110,15 +110,42 @@ export class UploadsService {
     private readonly configService: ConfigService,
   ) {}
 
-  private getR2Config(): (R2Credentials & { publicBaseUrl: string }) | null {
-    const accountId = this.configService.get<string>('r2.accountId') ?? '';
-    const accessKeyId = this.configService.get<string>('r2.accessKeyId') ?? '';
-    const secretAccessKey = this.configService.get<string>('r2.secretAccessKey') ?? '';
-    const bucketName = this.configService.get<string>('r2.bucketName') ?? '';
-    const publicBaseUrl = (this.configService.get<string>('r2.publicBaseUrl') ?? '').replace(
-      /\/+$/,
-      '',
-    );
+  private getR2Config(
+    visibilityOrBucket?: string,
+  ): (R2Credentials & { publicBaseUrl: string }) | null {
+    const accountId = (this.configService.get<string>('r2.accountId') ?? '').trim();
+    const publicAccessKeyId = (this.configService.get<string>('r2.accessKeyId') ?? '').trim();
+    const publicSecretAccessKey = (
+      this.configService.get<string>('r2.secretAccessKey') ?? ''
+    ).trim();
+    const privateAccessKeyId = (
+      this.configService.get<string>('r2.privateAccessKeyId') ?? ''
+    ).trim();
+    const privateSecretAccessKey = (
+      this.configService.get<string>('r2.privateSecretAccessKey') ?? ''
+    ).trim();
+    const publicBucket = (this.configService.get<string>('r2.bucketName') ?? '').trim();
+    const privateBucket = (this.configService.get<string>('r2.privateBucketName') ?? '').trim();
+    const publicBaseUrl = (this.configService.get<string>('r2.publicBaseUrl') ?? '')
+      .trim()
+      .replace(/\/+$/, '');
+
+    const isPrivateTarget =
+      visibilityOrBucket === FileVisibility.PRIVATE ||
+      Boolean(privateBucket && visibilityOrBucket === privateBucket);
+
+    const bucketName = isPrivateTarget
+      ? privateBucket || publicBucket
+      : visibilityOrBucket && visibilityOrBucket !== FileVisibility.PUBLIC
+        ? visibilityOrBucket
+        : publicBucket;
+
+    const usePrivateCredentials =
+      isPrivateTarget && Boolean(privateAccessKeyId) && Boolean(privateSecretAccessKey);
+    const accessKeyId = usePrivateCredentials ? privateAccessKeyId : publicAccessKeyId;
+    const secretAccessKey = usePrivateCredentials
+      ? privateSecretAccessKey
+      : publicSecretAccessKey;
 
     if (!accountId || !accessKeyId || !secretAccessKey || !bucketName) {
       return null;
@@ -153,7 +180,7 @@ export class UploadsService {
     const ext = MIME_TO_EXT[mime] ?? 'bin';
     const assetId = randomUUID();
     const objectKey = `${rule.prefix}/${user.id}/${assetId}.${ext}`;
-    const r2 = this.getR2Config();
+    const r2 = this.getR2Config(rule.visibility);
 
     if (!r2 && this.isProduction()) {
       throw new ServiceUnavailableException('Cloudflare R2 credentials are not configured');
@@ -213,7 +240,7 @@ export class UploadsService {
     }
 
     if (asset.storageProvider === 'CLOUDFLARE_R2') {
-      const r2 = this.getR2Config();
+      const r2 = this.getR2Config(asset.bucket);
       if (!r2) {
         throw new ServiceUnavailableException('Cloudflare R2 credentials are not configured');
       }
@@ -270,7 +297,7 @@ export class UploadsService {
     }
 
     if (asset.storageProvider === 'CLOUDFLARE_R2') {
-      const r2 = this.getR2Config();
+      const r2 = this.getR2Config(asset.bucket);
       if (!r2) {
         throw new ServiceUnavailableException('Cloudflare R2 credentials are not configured');
       }

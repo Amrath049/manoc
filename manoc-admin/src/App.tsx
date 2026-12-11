@@ -3,6 +3,8 @@ import { AdminLoginPage } from "./components/AdminLoginPage";
 import { Breadcrumbs, ConfirmDialog, Pagination } from "./components/ui";
 import { AuthProvider, useAdminAuth, type AdminUser } from "./context/AuthContext";
 import { ApiError, apiRequest } from "./lib/api";
+import { fetchAdminConversations, fetchAdminEnquiries } from "./lib/enquiries";
+import { fetchAdminDashboard, fetchAdminOrders } from "./lib/operations";
 import { resolveMediaUrl } from "./lib/uploads";
 
 const ProductVariantsPage = lazy(() =>
@@ -21,11 +23,20 @@ const CustomizationPage = lazy(() =>
 const PricingRulesPage = lazy(() =>
   import("./AdminPages").then((module) => ({ default: module.PricingRulesPage })),
 );
+const LiveDashboardPage = lazy(() =>
+  import("./AdminManagementWorkspace").then((module) => ({ default: module.DashboardPage })),
+);
+const QuotationsPage = lazy(() =>
+  import("./AdminManagementWorkspace").then((module) => ({ default: module.QuotationsPage })),
+);
+const CustomersPage = lazy(() =>
+  import("./AdminManagementWorkspace").then((module) => ({ default: module.CustomersPage })),
+);
 const OrdersPage = lazy(() =>
-  import("./SalesPages").then((module) => ({ default: module.OrdersPage })),
+  import("./OrdersWorkspace").then((module) => ({ default: module.OrdersPage })),
 );
 const OrderDetailPage = lazy(() =>
-  import("./SalesPages").then((module) => ({ default: module.OrderDetailPage })),
+  import("./OrdersWorkspace").then((module) => ({ default: module.OrderDetailPage })),
 );
 const EnquiriesPage = lazy(() =>
   import("./EnquiriesWorkspace").then((module) => ({ default: module.EnquiriesPage })),
@@ -37,19 +48,22 @@ const MessagesPage = lazy(() =>
   import("./MessagesWorkspace").then((module) => ({ default: module.MessagesPage })),
 );
 const InventoryPage = lazy(() =>
-  import("./OperationsPages").then((module) => ({ default: module.InventoryPage })),
+  import("./OperationsWorkspace").then((module) => ({ default: module.InventoryPage })),
 );
 const ProductionPage = lazy(() =>
-  import("./OperationsPages").then((module) => ({ default: module.ProductionPage })),
+  import("./OperationsWorkspace").then((module) => ({ default: module.ProductionPage })),
 );
 const ProductionDetailPage = lazy(() =>
-  import("./OperationsPages").then((module) => ({ default: module.ProductionDetailPage })),
+  import("./OperationsWorkspace").then((module) => ({ default: module.ProductionDetailPage })),
 );
 const ShipmentsPage = lazy(() =>
-  import("./OperationsPages").then((module) => ({ default: module.ShipmentsPage })),
+  import("./OperationsWorkspace").then((module) => ({ default: module.ShipmentsPage })),
 );
 const SettingsPage = lazy(() =>
-  import("./OperationsPages").then((module) => ({ default: module.SettingsPage })),
+  import("./AdminManagementWorkspace").then((module) => ({ default: module.SettingsPage })),
+);
+const AuditLogsPage = lazy(() =>
+  import("./AdminManagementWorkspace").then((module) => ({ default: module.AuditLogsPage })),
 );
 
 type IconName =
@@ -255,8 +269,8 @@ const navigation = [
   {
     label: "SALES",
     items: [
-      { name: "Orders", icon: "orders" as IconName, count: 12 },
-      { name: "Enquiries", icon: "enquiries" as IconName, count: 5 },
+      { name: "Orders", icon: "orders" as IconName },
+      { name: "Enquiries", icon: "enquiries" as IconName },
       { name: "Quotations", icon: "quotations" as IconName },
       { name: "Customers", icon: "customers" as IconName },
     ],
@@ -275,11 +289,11 @@ const navigation = [
     label: "OPERATIONS",
     items: [
       { name: "Inventory", icon: "inventory" as IconName },
-      { name: "Production", icon: "production" as IconName, count: 8 },
+      { name: "Production", icon: "production" as IconName },
       { name: "Shipments", icon: "shipments" as IconName },
     ],
   },
-  { label: "COMMUNICATION", items: [{ name: "Messages", icon: "messages" as IconName, count: 3 }] },
+  { label: "COMMUNICATION", items: [{ name: "Messages", icon: "messages" as IconName }] },
   {
     label: "SYSTEM",
     items: [
@@ -469,6 +483,7 @@ function Sidebar({
   collapsed,
   active,
   user,
+  counts,
   onNavigate,
   onClose,
   onCollapse,
@@ -478,6 +493,7 @@ function Sidebar({
   collapsed: boolean;
   active: string;
   user: AdminUser;
+  counts: Record<string, number>;
   onNavigate: (page: string) => void;
   onClose: () => void;
   onCollapse: () => void;
@@ -529,9 +545,9 @@ function Sidebar({
                       {!collapsed && (
                         <>
                           <span className="flex-1 truncate">{item.name}</span>
-                          {item.count && (
+                          {typeof counts[item.name] === "number" && counts[item.name] > 0 && (
                             <span className="min-w-5 rounded-full bg-slate-100 px-1.5 py-0.5 text-center text-[10px] font-semibold text-slate-500">
-                              {item.count}
+                              {counts[item.name]}
                             </span>
                           )}
                         </>
@@ -619,12 +635,14 @@ function Status({
 function Topbar({
   page,
   user,
+  counts,
   onMenu,
   onNavigate,
   onLogout,
 }: {
   page: string;
   user: AdminUser;
+  counts: Record<string, number>;
   onMenu: () => void;
   onNavigate: (page: string) => void;
   onLogout: () => void;
@@ -691,14 +709,38 @@ function Topbar({
             className="relative grid size-9 place-items-center rounded-md text-slate-600 hover:bg-slate-100"
           >
             <Icon name="bell" size={19} />
-            <span className="absolute right-2 top-1.5 size-2 rounded-full border-2 border-white bg-danger" />
+            {(counts.Enquiries > 0 || counts.Production > 0 || counts.Messages > 0) && (
+              <span className="absolute right-2 top-1.5 size-2 rounded-full border-2 border-white bg-danger" />
+            )}
           </button>
           {notificationsOpen && (
             <div className="absolute right-0 top-11 w-72 rounded-lg border border-border bg-white p-2 shadow-popover">
-              <div className="px-2 py-2 text-xs font-semibold">Notifications</div>
-              <div className="rounded-md bg-slate-50 p-3 text-xs">
-                <div className="font-medium">3 orders need attention</div>
-                <div className="mt-1 text-muted">Production deadlines are due today.</div>
+              <div className="px-2 py-2 text-xs font-semibold">Live Operations</div>
+              <div className="space-y-1.5 text-xs">
+                <button
+                  onClick={() => {
+                    onNavigate("Orders");
+                    setNotificationsOpen(false);
+                  }}
+                  className="block w-full rounded-md bg-slate-50 p-2.5 text-left hover:bg-slate-100"
+                >
+                  <div className="font-medium">{counts.Orders ?? 0} total orders</div>
+                  <div className="mt-0.5 text-muted">
+                    {counts.Production ?? 0} currently in production
+                  </div>
+                </button>
+                <button
+                  onClick={() => {
+                    onNavigate("Enquiries");
+                    setNotificationsOpen(false);
+                  }}
+                  className="block w-full rounded-md bg-slate-50 p-2.5 text-left hover:bg-slate-100"
+                >
+                  <div className="font-medium">{counts.Enquiries ?? 0} enquiries on record</div>
+                  <div className="mt-0.5 text-muted">
+                    {counts.Messages ?? 0} unread customer messages
+                  </div>
+                </button>
               </div>
             </div>
           )}
@@ -1345,8 +1387,40 @@ function AdminShell() {
   const [page, setPage] = useState("Dashboard");
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [selectedEnquiryId, setSelectedEnquiryId] = useState<string | null>(null);
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [selectedProductionJobId, setSelectedProductionJobId] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [navCounts, setNavCounts] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    const loadCounts = async () => {
+      try {
+        const [dash, ordersRes, enquiriesRes, convos] = await Promise.all([
+          fetchAdminDashboard().catch(() => null),
+          fetchAdminOrders({ limit: 1 }).catch(() => null),
+          fetchAdminEnquiries({ limit: 1 }).catch(() => null),
+          fetchAdminConversations().catch(() => []),
+        ]);
+        if (!active) return;
+        const unreadMessages = convos.reduce((sum, c) => sum + (c.unreadCount || 0), 0);
+        setNavCounts({
+          Orders: ordersRes?.meta?.total ?? dash?.kpis?.totalOrders ?? 0,
+          Enquiries: enquiriesRes?.meta?.total ?? dash?.kpis?.pendingEnquiries ?? 0,
+          Production: dash?.kpis?.inProductionCount ?? 0,
+          Messages: unreadMessages,
+        });
+      } catch {
+        // Keep existing counts if background refresh fails
+      }
+    };
+    void loadCounts();
+    return () => {
+      active = false;
+    };
+  }, [user, page]);
 
   if (loading) {
     return (
@@ -1370,6 +1444,7 @@ function AdminShell() {
         collapsed={collapsed}
         active={page}
         user={user}
+        counts={navCounts}
         onNavigate={setPage}
         onClose={() => setSidebarOpen(false)}
         onCollapse={() => setCollapsed(!collapsed)}
@@ -1381,6 +1456,7 @@ function AdminShell() {
         <Topbar
           page={page}
           user={user}
+          counts={navCounts}
           onMenu={() => setSidebarOpen(true)}
           onNavigate={setPage}
           onLogout={() => void logout()}
@@ -1399,11 +1475,33 @@ function AdminShell() {
             }
           >
             {page === "Dashboard" ? (
-              <DashboardPage />
+              <LiveDashboardPage
+                onNavigate={setPage}
+                onOpenOrder={(id) => {
+                  setSelectedOrderId(id);
+                  setPage("Order Details");
+                }}
+                onOpenEnquiry={(id) => {
+                  setSelectedEnquiryId(id);
+                  setPage("Enquiry Details");
+                }}
+              />
             ) : page === "Orders" ? (
-              <OrdersPage onView={() => setPage("Order Details")} />
+              <OrdersPage
+                onView={(id) => {
+                  setSelectedOrderId(id);
+                  setPage("Order Details");
+                }}
+              />
             ) : page === "Order Details" ? (
-              <OrderDetailPage onBack={() => setPage("Orders")} />
+              <OrderDetailPage
+                orderId={selectedOrderId}
+                onBack={() => setPage("Orders")}
+                onOpenProduction={(jobId) => {
+                  setSelectedProductionJobId(jobId);
+                  setPage("Production Details");
+                }}
+              />
             ) : page === "Enquiries" ? (
               <EnquiriesPage
                 onView={(id) => {
@@ -1416,16 +1514,35 @@ function AdminShell() {
                 enquiryId={selectedEnquiryId}
                 onBack={() => setPage("Enquiries")}
               />
+            ) : page === "Quotations" ? (
+              <QuotationsPage
+                onOpenEnquiry={(id) => {
+                  setSelectedEnquiryId(id);
+                  setPage("Enquiry Details");
+                }}
+              />
+            ) : page === "Customers" ? (
+              <CustomersPage />
             ) : page === "Messages" ? (
               <MessagesPage />
             ) : page === "Inventory" ? (
               <InventoryPage />
             ) : page === "Production" ? (
-              <ProductionPage onView={() => setPage("Production Details")} />
+              <ProductionPage
+                onView={(id) => {
+                  setSelectedProductionJobId(id);
+                  setPage("Production Details");
+                }}
+              />
             ) : page === "Production Details" ? (
-              <ProductionDetailPage onBack={() => setPage("Production")} />
+              <ProductionDetailPage
+                jobId={selectedProductionJobId}
+                onBack={() => setPage("Production")}
+              />
             ) : page === "Shipments" ? (
               <ShipmentsPage />
+            ) : page === "Audit Logs" ? (
+              <AuditLogsPage />
             ) : page === "Settings" ? (
               <SettingsPage />
             ) : page === "Products" ? (

@@ -13,15 +13,23 @@ export default () => ({
     refreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN ?? '7d',
   },
   cors: {
-    origins: [process.env.FRONTEND_URL, process.env.ADMIN_URL]
-      .filter((origin): origin is string => Boolean(origin && origin.trim()))
-      .flatMap((origin) => origin.split(',').map((item) => item.trim())),
+    origins: Array.from(
+      new Set(
+        [process.env.CORS_ORIGINS, process.env.FRONTEND_URL, process.env.ADMIN_URL]
+          .filter((origin): origin is string => Boolean(origin && origin.trim()))
+          .flatMap((origin) => origin.split(',').map((item) => item.trim().replace(/\/+$/, '')))
+          .filter(Boolean),
+      ),
+    ),
   },
   r2: {
     accountId: process.env.R2_ACCOUNT_ID ?? '',
     accessKeyId: process.env.R2_ACCESS_KEY_ID ?? '',
     secretAccessKey: process.env.R2_SECRET_ACCESS_KEY ?? '',
     bucketName: process.env.R2_BUCKET_NAME ?? 'manoc-assets',
+    privateBucketName: process.env.R2_PRIVATE_BUCKET_NAME ?? '',
+    privateAccessKeyId: process.env.R2_PRIVATE_ACCESS_KEY_ID ?? '',
+    privateSecretAccessKey: process.env.R2_PRIVATE_SECRET_ACCESS_KEY ?? '',
     publicBaseUrl: process.env.R2_PUBLIC_BASE_URL ?? '',
   },
 });

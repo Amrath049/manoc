@@ -24,15 +24,16 @@ async function ensurePublicImageAsset(
   objectKey: string,
   filename: string,
   mimeType: string,
-  publicUrl: string,
+  publicUrl: string | null,
   category: string,
 ) {
+  const uploadStatus = publicUrl ? UploadStatus.UPLOADED : UploadStatus.PENDING;
   const existing = await prisma.fileAsset.findUnique({ where: { objectKey } });
   if (existing) {
-    if (existing.publicUrl !== publicUrl) {
+    if (existing.publicUrl !== publicUrl || existing.uploadStatus !== uploadStatus) {
       return prisma.fileAsset.update({
         where: { id: existing.id },
-        data: { publicUrl },
+        data: { publicUrl, uploadStatus },
       });
     }
     return existing;
@@ -45,10 +46,10 @@ async function ensurePublicImageAsset(
       objectKey,
       originalFilename: filename,
       mimeType,
-      size: 4096,
+      size: publicUrl ? 4096 : 0,
       category,
       visibility: FileVisibility.PUBLIC,
-      uploadStatus: UploadStatus.UPLOADED,
+      uploadStatus,
       publicUrl,
     },
   });
@@ -255,31 +256,7 @@ async function main() {
     printSizes[size.slug] = created.id;
   }
 
-  // Helper to attach primary + secondary images idempotently
-  async function ensureProductImages(productId: string, slug: string, urls: string[], altBase: string) {
-    const existingCount = await prisma.productImage.count({ where: { productId } });
-    if (existingCount > 0) return;
-
-    for (let i = 0; i < urls.length; i += 1) {
-      const asset = await ensurePublicImageAsset(
-        admin.id,
-        `public/products/${slug}-${i + 1}.jpg`,
-        `${slug}-${i + 1}.jpg`,
-        'image/jpeg',
-        urls[i],
-        FileCategory.PRODUCT_IMAGE,
-      );
-      await prisma.productImage.create({
-        data: {
-          productId,
-          fileAssetId: asset.id,
-          altText: `${altBase} view ${i + 1}`,
-          sortOrder: i,
-          isPrimary: i === 0,
-        },
-      });
-    }
-  }
+  // Product images are uploaded through the Admin Panel into Cloudflare R2 rather than seeded with placeholder URLs.
 
   // 5A. Classic Cotton T-Shirt
   const teeSlug = 'classic-cotton-t-shirt';
@@ -398,15 +375,6 @@ async function main() {
       data: { printableWidth: 300, printableHeight: 430 },
     });
   }
-  await ensureProductImages(
-    tee.id,
-    teeSlug,
-    [
-      'https://images.unsplash.com/photo-1583743814966-8936f5b7be1a?auto=format&fit=crop&w=1000&q=80',
-      'https://images.unsplash.com/photo-1521572163474-6864f9cf17ab?auto=format&fit=crop&w=1000&q=80',
-    ],
-    'Classic Cotton T-Shirt',
-  );
 
   // 5B. Oversized Heavyweight Tee
   const oversizedSlug = 'oversized-heavyweight-tee';
@@ -500,15 +468,6 @@ async function main() {
       ],
     });
   }
-  await ensureProductImages(
-    oversizedTee.id,
-    oversizedSlug,
-    [
-      'https://images.unsplash.com/photo-1576566588028-4147f3842f27?auto=format&fit=crop&w=1000&q=80',
-      'https://images.unsplash.com/photo-1503341504253-dff4815485f1?auto=format&fit=crop&w=1000&q=80',
-    ],
-    'Oversized Heavyweight Tee',
-  );
 
   // 5C. Botanical Study Printed Tee (predefined edition)
   const printedTeeSlug = 'botanical-study-printed-tee';
@@ -569,12 +528,6 @@ async function main() {
       ],
     });
   }
-  await ensureProductImages(
-    printedTee.id,
-    printedTeeSlug,
-    ['/images/manoc-printed-campaign.png', '/images/manoc-campaign.png'],
-    'Botanical Study Printed Tee',
-  );
 
   // 5D. Relaxed Essential Pants
   const pantsSlug = 'relaxed-essential-pants';
@@ -639,15 +592,6 @@ async function main() {
       ],
     });
   }
-  await ensureProductImages(
-    pants.id,
-    pantsSlug,
-    [
-      'https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?auto=format&fit=crop&w=1000&q=80',
-      'https://images.unsplash.com/photo-1624378439575-d8705ad7ae80?auto=format&fit=crop&w=1000&q=80',
-    ],
-    'Relaxed Essential Pants',
-  );
 
   // 5E. The Studio Mouse Pad
   const padSlug = 'the-studio-mouse-pad';
@@ -713,15 +657,6 @@ async function main() {
       ],
     });
   }
-  await ensureProductImages(
-    pad.id,
-    padSlug,
-    [
-      'https://images.unsplash.com/photo-1527864550417-7fd91fc51a46?auto=format&fit=crop&w=1000&q=80',
-      'https://images.unsplash.com/photo-1615663245857-ac93bb7c39e7?auto=format&fit=crop&w=1000&q=80',
-    ],
-    'The Studio Mouse Pad',
-  );
 
   // 5F. Everyday Ceramic Mug
   const mugSlug = 'everyday-ceramic-mug';
@@ -784,17 +719,8 @@ async function main() {
       ],
     });
   }
-  await ensureProductImages(
-    mug.id,
-    mugSlug,
-    [
-      'https://images.unsplash.com/photo-1514228742587-6b1558fcca3d?auto=format&fit=crop&w=1000&q=80',
-      'https://images.unsplash.com/photo-1577937927133-66ef06acdf18?auto=format&fit=crop&w=1000&q=80',
-    ],
-    'Everyday Ceramic Mug',
-  );
 
-  // 6. Complete Design Library (all 6 MANOC designs mapped to SVG assets)
+  // 6. Design Library (artwork files are uploaded via Admin Panel into Cloudflare R2)
   const designSpecs = [
     {
       name: 'Field Notes',
@@ -802,7 +728,7 @@ async function main() {
       category: 'Botanical',
       description: 'Botanical forms from the MANOC archive.',
       story: 'A small study in growing slowly. Made for everyday wandering.',
-      file: '/designs/field-notes.svg',
+      filename: 'field-notes.svg',
       products: [tee.id, oversizedTee.id, printedTee.id, mug.id, pad.id],
       zones: [zones['front'], zones['left-chest'], zones['back'], zones['side-a'], zones['side-b'], zones['top']],
       sizes: [printSizes['small-10x10'], printSizes['a4-21x29-7'], printSizes['a3-29-7x42'], printSizes['mug-8x9'], printSizes['pad-20x16']],
@@ -813,7 +739,7 @@ async function main() {
       category: 'Editorial',
       description: 'Soft serif emblem with quiet studio balance.',
       story: 'For quiet mornings, long walks, and unhurried routines.',
-      file: '/designs/slow-days.svg',
+      filename: 'slow-days.svg',
       products: [tee.id, oversizedTee.id, printedTee.id, pants.id, mug.id],
       zones: [zones['front'], zones['left-chest'], zones['back'], zones['side-a']],
       sizes: [printSizes['small-10x10'], printSizes['a4-21x29-7'], printSizes['a3-29-7x42'], printSizes['mug-8x9']],
@@ -824,7 +750,7 @@ async function main() {
       category: 'Editorial',
       description: 'Minimal monochrome nocturnal print study.',
       story: 'Minimal linework built for tonal monochrome printing.',
-      file: '/designs/after-hours.svg',
+      filename: 'after-hours.svg',
       products: [tee.id, oversizedTee.id, pad.id],
       zones: [zones['front'], zones['back'], zones['left-sleeve'], zones['top']],
       sizes: [printSizes['small-10x10'], printSizes['sleeve-8x8'], printSizes['a4-21x29-7'], printSizes['a3-29-7x42'], printSizes['pad-20x16']],
@@ -835,7 +761,7 @@ async function main() {
       category: 'Typography',
       description: 'Clean utility mark designed for chest & back balance.',
       story: 'Clean utility lettering balanced for left chest and centre placements.',
-      file: '/designs/studio-01.svg',
+      filename: 'studio-01.svg',
       products: [tee.id, oversizedTee.id, pants.id, pad.id, mug.id],
       zones: [zones['front'], zones['left-chest'], zones['back'], zones['top'], zones['side-a']],
       sizes: [printSizes['small-10x10'], printSizes['a4-21x29-7'], printSizes['a3-29-7x42'], printSizes['pad-20x16'], printSizes['mug-8x9']],
@@ -846,7 +772,7 @@ async function main() {
       category: 'Geometric',
       description: 'Architectural grid mark for heavyweight textiles.',
       story: 'Structured architectural lines for heavyweight tees and desk mats.',
-      file: '/designs/off-grid.svg',
+      filename: 'off-grid.svg',
       products: [oversizedTee.id, tee.id, pad.id],
       zones: [zones['front'], zones['back'], zones['top']],
       sizes: [printSizes['a4-21x29-7'], printSizes['a3-29-7x42'], printSizes['pad-20x16']],
@@ -857,7 +783,7 @@ async function main() {
       category: 'Abstract',
       description: 'Continuous wave contour for apparel and ceramic wraps.',
       story: 'Fluid rhythmic geometry designed for chest, back, and mug surfaces.',
-      file: '/designs/wave-form.svg',
+      filename: 'wave-form.svg',
       products: [tee.id, oversizedTee.id, mug.id, pad.id],
       zones: [zones['front'], zones['left-chest'], zones['back'], zones['side-a'], zones['side-b'], zones['top']],
       sizes: [printSizes['small-10x10'], printSizes['a4-21x29-7'], printSizes['a3-29-7x42'], printSizes['mug-8x9'], printSizes['pad-20x16']],
@@ -865,13 +791,12 @@ async function main() {
   ];
 
   for (const spec of designSpecs) {
-    const filename = spec.file.split('/').pop() ?? `${spec.slug}.svg`;
     const asset = await ensurePublicImageAsset(
       admin.id,
-      `public/designs/${filename}`,
-      filename,
+      `public/designs/${spec.filename}`,
+      spec.filename,
       'image/svg+xml',
-      spec.file,
+      null,
       FileCategory.DESIGN_ARTWORK,
     );
 
@@ -886,7 +811,7 @@ async function main() {
           description: spec.description,
           story: spec.story,
           fileAssetId: asset.id,
-          previewAssetId: asset.id,
+          previewAssetId: null,
           status: DesignStatus.ACTIVE,
         },
       }));
