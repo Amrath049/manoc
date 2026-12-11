@@ -79,6 +79,17 @@ export interface AdminOrderDetail {
   shippingCharge: number;
   total: number;
   deliveryAddressSnapshot: Record<string, unknown>;
+  deliveryLocationId?: string | null;
+  deliveryLocationNameSnapshot?: string | null;
+  deliveryLatitude?: number | null;
+  deliveryLongitude?: number | null;
+  deliveryChargesSnapshot?: {
+    deliveryLocationId?: string;
+    deliveryLocationName?: string;
+    defaultDeliveryCharge?: number;
+    breakdown?: Array<{ label: string; amount: number; type: string; description?: string | null }>;
+    totalDeliveryCharge?: number;
+  } | null;
   customerNotes: string | null;
   createdAt: string;
   updatedAt: string;

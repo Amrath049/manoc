@@ -13,6 +13,11 @@ export interface SavedAddressRecord {
   state: string;
   postalCode: string;
   country: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  placeId?: string | null;
+  formattedAddress?: string | null;
+  deliveryLocationId?: string | null;
   isDefault: boolean;
 }
 
@@ -126,7 +131,29 @@ export interface ServerOrder {
     state: string;
     postalCode: string;
     country: string;
+    latitude?: number | null;
+    longitude?: number | null;
+    placeId?: string | null;
+    formattedAddress?: string | null;
+    deliveryLocationId?: string | null;
+    deliveryLocationName?: string | null;
   };
+  deliveryLocationId?: string | null;
+  deliveryLocationNameSnapshot?: string | null;
+  deliveryLatitude?: number | null;
+  deliveryLongitude?: number | null;
+  deliveryChargesSnapshot?: {
+    deliveryLocationId?: string;
+    deliveryLocationName?: string;
+    defaultDeliveryCharge?: number;
+    breakdown?: Array<{
+      label: string;
+      amount: number;
+      type: string;
+      description?: string | null;
+    }>;
+    totalDeliveryCharge?: number;
+  } | null;
   customerNotes?: string | null;
   createdAt: string;
   updatedAt?: string;
@@ -170,6 +197,62 @@ export interface CheckoutValidationResult {
   codEligible: boolean;
   codMaxOrderValue: number;
   addressSnapshot: ServerOrder['deliveryAddressSnapshot'];
+  deliveryArea?: {
+    id: string;
+    name: string;
+    defaultDeliveryCharge: number;
+    breakdown: Array<{
+      label: string;
+      amount: number;
+      type: 'DEFAULT' | 'CUSTOM';
+      description: string | null;
+    }>;
+    totalDeliveryCharge: number;
+  };
+}
+
+export interface DeliveryAvailabilityResult {
+  deliverable: boolean;
+  message: string;
+  deliveryLocation: {
+    id: string;
+    name: string;
+    defaultDeliveryCharge: number;
+    breakdown: Array<{
+      label: string;
+      amount: number;
+      type: 'DEFAULT' | 'CUSTOM';
+      description: string | null;
+    }>;
+    totalDeliveryCharge: number;
+  } | null;
+}
+
+export interface ActiveDeliveryLocationSummary {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  center: { lat: number; lng: number };
+  boundaryGeoJson: { type: 'Polygon'; coordinates: number[][][] };
+  defaultDeliveryCharge: number;
+  totalDeliveryCharge: number;
+}
+
+export async function fetchActiveDeliveryLocations(): Promise<ActiveDeliveryLocationSummary[]> {
+  const res = await apiRequest<ActiveDeliveryLocationSummary[]>('/delivery-locations/active');
+  return Array.isArray(res.data) ? res.data : [];
+}
+
+export async function checkDeliveryAvailability(
+  latitude: number,
+  longitude: number,
+): Promise<DeliveryAvailabilityResult> {
+  const res = await apiRequest<DeliveryAvailabilityResult>('/delivery-locations/check', {
+    method: 'POST',
+    body: JSON.stringify({ latitude, longitude }),
+  });
+  return res.data;
 }
 
 // Addresses
@@ -190,6 +273,10 @@ export async function createMyAddress(payload: {
   state: string;
   postalCode: string;
   country?: string;
+  latitude?: number;
+  longitude?: number;
+  placeId?: string;
+  formattedAddress?: string;
   isDefault?: boolean;
 }): Promise<SavedAddressRecord> {
   const res = await apiRequest<SavedAddressRecord>('/users/me/addresses', {
@@ -275,11 +362,19 @@ export interface CheckoutAddressPayload {
   state: string;
   postalCode: string;
   country?: string;
+  latitude?: number;
+  longitude?: number;
+  placeId?: string;
+  formattedAddress?: string;
+  deliveryLocationId?: string;
 }
 
 export async function validateCheckoutOnServer(payload: {
   addressId?: string;
   address?: CheckoutAddressPayload;
+  latitude?: number;
+  longitude?: number;
+  placeId?: string;
   paymentMethod?: 'COD';
   customerNotes?: string;
 }): Promise<CheckoutValidationResult> {
@@ -294,6 +389,9 @@ export async function placeCodOrderOnServer(
   payload: {
     addressId?: string;
     address?: CheckoutAddressPayload;
+    latitude?: number;
+    longitude?: number;
+    placeId?: string;
     paymentMethod?: 'COD';
     customerNotes?: string;
   },

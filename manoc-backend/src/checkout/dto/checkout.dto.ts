@@ -3,11 +3,14 @@ import { Type } from 'class-transformer';
 import {
   IsEmail,
   IsEnum,
+  IsNumber,
   IsOptional,
   IsString,
   IsUUID,
   Matches,
+  Max,
   MaxLength,
+  Min,
   MinLength,
   ValidateNested,
 } from 'class-validator';
@@ -73,6 +76,39 @@ export class CheckoutAddressDto {
   @IsString()
   @MaxLength(60)
   country?: string;
+
+  @ApiPropertyOptional({ example: 13.4314 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  latitude?: number;
+
+  @ApiPropertyOptional({ example: 74.7459 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  longitude?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  placeId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(400)
+  formattedAddress?: string;
+
+  @ApiPropertyOptional({ description: 'Informational only; backend computes zone from coordinates' })
+  @IsOptional()
+  @IsString()
+  deliveryLocationId?: string;
 }
 
 export class ValidateCheckoutDto {
@@ -86,6 +122,28 @@ export class ValidateCheckoutDto {
   @Type(() => CheckoutAddressDto)
   @IsOptional()
   address?: CheckoutAddressDto;
+
+  @ApiPropertyOptional({ example: 13.4314 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  latitude?: number;
+
+  @ApiPropertyOptional({ example: 74.7459 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  longitude?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  placeId?: string;
 
   @ApiPropertyOptional({ enum: PaymentMethod, default: PaymentMethod.COD })
   @IsEnum(PaymentMethod)

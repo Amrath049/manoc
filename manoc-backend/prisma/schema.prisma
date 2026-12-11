@@ -51,6 +51,8 @@ model User {
   sentMessages          Message[]
   auditLogs             AuditLog[]
   updatedSettings       SystemSetting[]
+  createdDeliveryLocations DeliveryLocation[] @relation("CreatedDeliveryLocations")
+  updatedDeliveryLocations DeliveryLocation[] @relation("UpdatedDeliveryLocations")
 
   @@index([role, isActive])
   @@index([createdAt])
@@ -89,26 +91,81 @@ model PasswordResetToken {
 }
 
 model Address {
-  id           String   @id @default(uuid())
-  userId       String
-  label        String   @default("Home")
-  fullName     String
-  phone        String
-  email        String?
-  addressLine1 String
-  addressLine2 String?
-  landmark     String?
-  city         String
-  state        String
-  postalCode   String
-  country      String   @default("India")
-  isDefault    Boolean  @default(false)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id                 String   @id @default(uuid())
+  userId             String
+  label              String   @default("Home")
+  fullName           String
+  phone              String
+  email              String?
+  addressLine1       String
+  addressLine2       String?
+  landmark           String?
+  city               String
+  state              String
+  postalCode         String
+  country            String   @default("India")
+  latitude           Float?
+  longitude          Float?
+  placeId            String?
+  formattedAddress   String?
+  deliveryLocationId String?
+  isDefault          Boolean  @default(false)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deliveryLocation DeliveryLocation? @relation(fields: [deliveryLocationId], references: [id], onDelete: SetNull)
 
   @@index([userId, isDefault])
+  @@index([deliveryLocationId])
+}
+
+// ---------------------------------------------------------------------------
+// DELIVERY LOCATIONS, BOUNDARIES & CHARGES
+// ---------------------------------------------------------------------------
+
+model DeliveryLocation {
+  id                    String   @id @default(uuid())
+  name                  String   @unique
+  slug                  String   @unique
+  description           String?
+  boundaryGeoJson       Json     // GeoJSON Polygon { type: "Polygon", coordinates: number[][][] }
+  minLat                Float
+  maxLat                Float
+  minLng                Float
+  maxLng                Float
+  centerLat             Float
+  centerLng             Float
+  defaultDeliveryCharge Decimal  @default(0) @db.Decimal(12, 2)
+  isActive              Boolean  @default(true)
+  createdByAdminId      String?
+  updatedByAdminId      String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  createdByAdmin User?                    @relation("CreatedDeliveryLocations", fields: [createdByAdminId], references: [id], onDelete: SetNull)
+  updatedByAdmin User?                    @relation("UpdatedDeliveryLocations", fields: [updatedByAdminId], references: [id], onDelete: SetNull)
+  charges        DeliveryLocationCharge[]
+  addresses      Address[]
+  orders         Order[]
+
+  @@index([isActive, minLat, maxLat, minLng, maxLng])
+}
+
+model DeliveryLocationCharge {
+  id                 String   @id @default(uuid())
+  deliveryLocationId String
+  name               String
+  amount             Decimal  @db.Decimal(12, 2)
+  description        String?
+  isEnabled          Boolean  @default(true)
+  sortOrder          Int      @default(0)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  deliveryLocation DeliveryLocation @relation(fields: [deliveryLocationId], references: [id], onDelete: Cascade)
+
+  @@index([deliveryLocationId, isEnabled, sortOrder])
 }
 
 // ---------------------------------------------------------------------------
@@ -746,26 +803,33 @@ model Order {
   shippingCharge          Decimal  @default(0) @db.Decimal(12, 2)
   total                   Decimal  @db.Decimal(12, 2)
   currency                String   @default("INR")
-  paymentMethod           String   @default("COD") // PaymentMethod: COD | UPI | CARD | NETBANKING
-  deliveryAddressSnapshot Json
-  customerNotes           String?
-  internalNotes           Json?
-  idempotencyKey          String?  @unique
-  createdAt               DateTime @default(now())
-  updatedAt               DateTime @updatedAt
+  paymentMethod                  String   @default("COD") // PaymentMethod: COD | UPI | CARD | NETBANKING
+  deliveryAddressSnapshot        Json
+  deliveryLocationId             String?
+  deliveryLocationNameSnapshot   String?
+  deliveryLatitude               Float?
+  deliveryLongitude              Float?
+  deliveryChargesSnapshot        Json?
+  customerNotes                  String?
+  internalNotes                  Json?
+  idempotencyKey                 String?  @unique
+  createdAt                      DateTime @default(now())
+  updatedAt                      DateTime @updatedAt
 
-  customer      User                 @relation(fields: [customerId], references: [id])
-  quotation     Quotation?           @relation(fields: [quotationId], references: [id])
-  enquiry       Enquiry?             @relation(fields: [enquiryId], references: [id])
-  items         OrderItem[]
-  statusHistory OrderStatusHistory[]
-  payments      Payment[]
-  productionJob ProductionJob?
-  shipments     Shipment[]
-  conversation  Conversation?
+  customer         User                 @relation(fields: [customerId], references: [id])
+  quotation        Quotation?           @relation(fields: [quotationId], references: [id])
+  enquiry          Enquiry?             @relation(fields: [enquiryId], references: [id])
+  deliveryLocation DeliveryLocation?    @relation(fields: [deliveryLocationId], references: [id], onDelete: SetNull)
+  items            OrderItem[]
+  statusHistory    OrderStatusHistory[]
+  payments         Payment[]
+  productionJob    ProductionJob?
+  shipments        Shipment[]
+  conversation     Conversation?
 
   @@index([customerId, createdAt])
   @@index([status, paymentStatus, fulfillmentStatus])
+  @@index([deliveryLocationId])
 }
 
 model OrderItem {

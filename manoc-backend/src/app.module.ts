@@ -14,6 +14,7 @@ import { validateEnvironment } from './config/env.validation';
 import { ConversationsModule } from './conversations/conversations.module';
 import { CustomizationModule } from './customization/customization.module';
 import { DashboardModule } from './dashboard/dashboard.module';
+import { DeliveryLocationsModule } from './delivery-locations/delivery-locations.module';
 import { PrismaModule } from './database/prisma.module';
 import { DesignsModule } from './designs/designs.module';
 import { EnquiriesModule } from './enquiries/enquiries.module';
@@ -59,6 +60,7 @@ import { UsersModule } from './users/users.module';
     DesignsModule,
     PricingModule,
     SettingsModule,
+    DeliveryLocationsModule,
     CartModule,
     PaymentsModule,
     CheckoutModule,

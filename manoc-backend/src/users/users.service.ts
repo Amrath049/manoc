@@ -3,12 +3,14 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { OrderStatus, UserRole } from '../common/enums/domain.enums';
 import { hashPassword } from '../common/utils/hash.util';
 import { PrismaService } from '../database/prisma.service';
+import { DeliveryLocationsService } from '../delivery-locations/delivery-locations.service';
 import { CreateAddressDto, UpdateAddressDto } from './dto/address.dto';
 import {
   AdminCustomerQueryDto,
@@ -29,6 +31,10 @@ export interface DeliveryAddressSnapshot {
   state: string;
   postalCode: string;
   country: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  placeId?: string | null;
+  formattedAddress?: string | null;
 }
 
 export interface SafeUserResponse {
@@ -62,6 +68,7 @@ export class UsersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditLogs: AuditLogsService,
+    @Optional() private readonly deliveryLocationsService?: DeliveryLocationsService,
   ) {}
 
   async findSafeById(id: string): Promise<SafeUserResponse> {
@@ -104,6 +111,11 @@ export class UsersService {
   }
 
   async createAddress(userId: string, dto: CreateAddressDto) {
+    const resolvedLocation =
+      typeof dto.latitude === 'number' && typeof dto.longitude === 'number' && this.deliveryLocationsService
+        ? await this.deliveryLocationsService.resolveByCoordinates(dto.latitude, dto.longitude)
+        : null;
+
     return this.prisma.$transaction(async (tx) => {
       const existingCount = await tx.address.count({ where: { userId } });
       const makeDefault = dto.isDefault === true || existingCount === 0;
@@ -129,6 +141,11 @@ export class UsersService {
           state: dto.state.trim(),
           postalCode: dto.postalCode.trim(),
           country: dto.country?.trim() || 'India',
+          latitude: dto.latitude ?? null,
+          longitude: dto.longitude ?? null,
+          placeId: dto.placeId?.trim() || null,
+          formattedAddress: dto.formattedAddress?.trim() || null,
+          deliveryLocationId: resolvedLocation?.deliveryLocationId ?? null,
           isDefault: makeDefault,
         },
       });
@@ -136,14 +153,22 @@ export class UsersService {
   }
 
   async updateAddress(userId: string, addressId: string, dto: UpdateAddressDto) {
-    return this.prisma.$transaction(async (tx) => {
-      const existing = await tx.address.findFirst({
-        where: { id: addressId, userId },
-      });
-      if (!existing) {
-        throw new NotFoundException('Address not found');
-      }
+    const existingRecord = await this.prisma.address.findFirst({
+      where: { id: addressId, userId },
+    });
+    if (!existingRecord) {
+      throw new NotFoundException('Address not found');
+    }
 
+    const nextLat = dto.latitude !== undefined ? dto.latitude : existingRecord.latitude;
+    const nextLng = dto.longitude !== undefined ? dto.longitude : existingRecord.longitude;
+    const coordsUpdated = dto.latitude !== undefined || dto.longitude !== undefined;
+    const resolvedLocation =
+      coordsUpdated && typeof nextLat === 'number' && typeof nextLng === 'number' && this.deliveryLocationsService
+        ? await this.deliveryLocationsService.resolveByCoordinates(nextLat, nextLng)
+        : undefined;
+
+    return this.prisma.$transaction(async (tx) => {
       if (dto.isDefault === true) {
         await tx.address.updateMany({
           where: { userId, isDefault: true, id: { not: addressId } },
@@ -165,6 +190,15 @@ export class UsersService {
           ...(dto.state !== undefined ? { state: dto.state.trim() } : {}),
           ...(dto.postalCode !== undefined ? { postalCode: dto.postalCode.trim() } : {}),
           ...(dto.country !== undefined ? { country: dto.country.trim() || 'India' } : {}),
+          ...(dto.latitude !== undefined ? { latitude: dto.latitude } : {}),
+          ...(dto.longitude !== undefined ? { longitude: dto.longitude } : {}),
+          ...(dto.placeId !== undefined ? { placeId: dto.placeId?.trim() || null } : {}),
+          ...(dto.formattedAddress !== undefined
+            ? { formattedAddress: dto.formattedAddress?.trim() || null }
+            : {}),
+          ...(resolvedLocation !== undefined
+            ? { deliveryLocationId: resolvedLocation?.deliveryLocationId ?? null }
+            : {}),
           ...(dto.isDefault !== undefined ? { isDefault: dto.isDefault } : {}),
         },
       });
@@ -213,6 +247,10 @@ export class UsersService {
       state: string;
       postalCode: string;
       country?: string;
+      latitude?: number;
+      longitude?: number;
+      placeId?: string;
+      formattedAddress?: string;
     },
   ): Promise<DeliveryAddressSnapshot> {
     if (addressId) {
@@ -237,6 +275,10 @@ export class UsersService {
         state: saved.state,
         postalCode: saved.postalCode,
         country: saved.country,
+        latitude: inlineAddress?.latitude ?? saved.latitude ?? null,
+        longitude: inlineAddress?.longitude ?? saved.longitude ?? null,
+        placeId: inlineAddress?.placeId ?? saved.placeId ?? null,
+        formattedAddress: inlineAddress?.formattedAddress ?? saved.formattedAddress ?? null,
       };
     }
 
@@ -255,6 +297,10 @@ export class UsersService {
       state: inlineAddress.state.trim(),
       postalCode: inlineAddress.postalCode.trim(),
       country: inlineAddress.country?.trim() || 'India',
+      latitude: inlineAddress.latitude ?? null,
+      longitude: inlineAddress.longitude ?? null,
+      placeId: inlineAddress.placeId?.trim() || null,
+      formattedAddress: inlineAddress.formattedAddress?.trim() || null,
     };
   }
 

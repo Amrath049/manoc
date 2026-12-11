@@ -369,7 +369,14 @@ export function convertQuotationToOrderOnServer(
       state: string;
       postalCode: string;
       country?: string;
+      latitude?: number;
+      longitude?: number;
+      placeId?: string;
+      formattedAddress?: string;
     };
+    latitude?: number;
+    longitude?: number;
+    placeId?: string;
     paymentMethod?: 'COD';
     customerNotes?: string;
   },

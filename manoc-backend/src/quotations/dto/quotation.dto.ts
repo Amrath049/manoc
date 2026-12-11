@@ -215,6 +215,34 @@ export class QuotationDeliveryAddressDto {
   @IsString()
   @MaxLength(80)
   country?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  latitude?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  longitude?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  placeId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(400)
+  formattedAddress?: string;
+
+  @IsOptional()
+  @IsString()
+  deliveryLocationId?: string;
 }
 
 export class ConvertQuotationToOrderDto {
@@ -230,6 +258,25 @@ export class ConvertQuotationToOrderDto {
   @ValidateNested()
   @Type(() => QuotationDeliveryAddressDto)
   address?: QuotationDeliveryAddressDto;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  latitude?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  longitude?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  placeId?: string;
 
   @IsOptional()
   @IsString()

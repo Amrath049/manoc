@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useId, useRef, useState } from 'react';
+import { CustomerDeliveryMap } from './components/CustomerDeliveryMap';
 import { ServerEnquiriesWorkspace } from './components/ServerEnquiriesWorkspace';
 import { AuthProvider, useCustomerAuth } from './context/AuthContext';
 
@@ -42,14 +43,18 @@ import {
   normalizeCategoryLabel,
 } from './lib/catalog';
 import {
+  ActiveDeliveryLocationSummary,
   AddServerCartItemInput,
+  DeliveryAvailabilityResult,
   SavedAddressRecord,
   ServerCart,
   ServerOrder,
   addServerCartItem,
   cancelCustomerOrder,
+  checkDeliveryAvailability,
   createMyAddress,
   deleteMyAddress,
+  fetchActiveDeliveryLocations,
   fetchMyAddresses,
   fetchMyOrders,
   fetchOrderByNumber,
@@ -97,7 +102,20 @@ type CustomEnquiry = {
   quote?: { lines: { label: string; amount: number }[]; shipping: number };
   unread?: boolean; demo?: boolean; orderRef?: string;
 };
-type Address = { name: string; mobile: string; email: string; address: string; city: string; state: string; pin: string; landmark: string };
+type Address = {
+  name: string;
+  mobile: string;
+  email: string;
+  address: string;
+  city: string;
+  state: string;
+  pin: string;
+  landmark: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  placeId?: string | null;
+  formattedAddress?: string | null;
+};
 type Order = {
   id?: string;
   reference: string;
@@ -107,6 +125,8 @@ type Order = {
   subtotal: number;
   shipping: number;
   total: number;
+  deliveryAreaName?: string | null;
+  deliveryChargesBreakdown?: Array<{ label: string; amount: number; type: string; description?: string | null }> | null;
   stage?: number;
   statusLabel?: string;
   paymentStatus?: string;
@@ -177,6 +197,8 @@ function mapServerOrderToUiOrder(so: ServerOrder): Order {
     subtotal: so.subtotal,
     shipping: so.shippingCharge,
     total: so.total,
+    deliveryAreaName: so.deliveryLocationNameSnapshot ?? addr.deliveryLocationName ?? null,
+    deliveryChargesBreakdown: so.deliveryChargesSnapshot?.breakdown ?? null,
     stage,
     statusLabel: so.status,
     paymentStatus: so.paymentStatus,
@@ -192,6 +214,10 @@ function mapServerOrderToUiOrder(so: ServerOrder): Order {
       state: addr.state,
       pin: addr.postalCode,
       landmark: addr.landmark || '',
+      latitude: addr.latitude ?? so.deliveryLatitude ?? null,
+      longitude: addr.longitude ?? so.deliveryLongitude ?? null,
+      placeId: addr.placeId ?? null,
+      formattedAddress: addr.formattedAddress ?? null,
     },
     items: so.items.map((it) => {
       const attrs = Array.isArray(it.selectedAttributesSnapshot)
@@ -247,6 +273,10 @@ function mapSavedAddressToUi(a: SavedAddressRecord, fallbackEmail = ''): Custome
     state: a.state,
     pin: a.postalCode,
     landmark: a.landmark || '',
+    latitude: a.latitude ?? null,
+    longitude: a.longitude ?? null,
+    placeId: a.placeId ?? null,
+    formattedAddress: a.formattedAddress ?? null,
   };
 }
 const blankCustomer: Customer = { name: '', email: '', mobile: '', signedIn: false, addresses: [], newsletter: false, updates: true };
@@ -281,11 +311,19 @@ function artworkStore(mode: 'get' | 'put', id: string, data?: string): Promise<s
 const quoteSubtotal = (e: CustomEnquiry) => e.quote?.lines.reduce((sum, line) => sum + line.amount, 0) || 0;
 const lineTotal = (item: BagItem) => item.custom ? quoteSubtotal(item.custom) : item.price * item.qty;
 const defaultShippingConfig = { defaultShippingCharge: 80, freeShippingThreshold: 2000, dispatchTime: '3–5 business days' };
-function cartTotals(items: BagItem[], shippingConfig = defaultShippingConfig) {
+function cartTotals(
+  items: BagItem[],
+  shippingConfig = defaultShippingConfig,
+  deliveryChargeOverride?: number | null,
+) {
   const subtotal = items.reduce((sum, item) => sum + lineTotal(item), 0);
   const standard = items.filter(item => !item.custom);
   const standardTotal = standard.reduce((sum, item) => sum + lineTotal(item), 0);
-  const shipping = (standard.length && standardTotal < shippingConfig.freeShippingThreshold ? shippingConfig.defaultShippingCharge : 0) + items.reduce((sum, item) => sum + (item.custom?.quote?.shipping || 0), 0);
+  const baseShipping =
+    typeof deliveryChargeOverride === 'number'
+      ? deliveryChargeOverride
+      : (standard.length && standardTotal < shippingConfig.freeShippingThreshold ? shippingConfig.defaultShippingCharge : 0);
+  const shipping = baseShipping + items.reduce((sum, item) => sum + (item.custom?.quote?.shipping || 0), 0);
   return { subtotal, shipping, total: subtotal + shipping };
 }
 function ArtworkPreview({ art }: { art: Artwork }) {
@@ -308,9 +346,54 @@ function CartLine({ item, update, remove, productList = [] }: { item: BagItem; u
     </div>
   </article>;
 }
-function OrderTotals({ items, shippingConfig = defaultShippingConfig }: { items: BagItem[]; shippingConfig?: typeof defaultShippingConfig }) {
-  const totals = cartTotals(items, shippingConfig);
-  return <div className="space-y-4 text-sm"><div className="flex justify-between"><span>Subtotal</span><span>{money(totals.subtotal)}</span></div><div className="flex justify-between text-stone-600"><span>Delivery</span><span>{totals.shipping ? money(totals.shipping) : 'Complimentary'}</span></div><p className="text-xs leading-6 text-stone-600">Standard delivery {money(shippingConfig.defaultShippingCharge)}; complimentary for standard items totalling {money(shippingConfig.freeShippingThreshold)}+. Custom delivery follows each accepted quote.</p><div className="flex justify-between border-t border-stone-300 pt-5 text-lg font-medium"><span>Total <span className="text-xs font-normal">INR</span></span><span>{money(totals.total)}</span></div></div>;
+function OrderTotals({
+  items,
+  shippingConfig = defaultShippingConfig,
+  deliveryLocation,
+}: {
+  items: BagItem[];
+  shippingConfig?: typeof defaultShippingConfig;
+  deliveryLocation?: DeliveryAvailabilityResult['deliveryLocation'] | null;
+}) {
+  const overrideCharge = deliveryLocation ? deliveryLocation.totalDeliveryCharge : null;
+  const totals = cartTotals(items, shippingConfig, overrideCharge);
+  return (
+    <div className="space-y-4 text-sm">
+      <div className="flex justify-between"><span>Subtotal</span><span>{money(totals.subtotal)}</span></div>
+      {deliveryLocation ? (
+        <div className="space-y-2 border-y border-stone-200 py-3">
+          <div className="flex justify-between font-medium text-stone-800">
+            <span>Delivery Area</span>
+            <span>{deliveryLocation.name}</span>
+          </div>
+          {deliveryLocation.breakdown.map((b, idx) => (
+            <div key={`${b.label}-${idx}`} className="flex justify-between text-xs text-stone-600">
+              <span>{b.label}</span>
+              <span>{money(b.amount)}</span>
+            </div>
+          ))}
+          <div className="flex justify-between pt-1 font-medium text-stone-800">
+            <span>Total Delivery Charges</span>
+            <span>{money(deliveryLocation.totalDeliveryCharge)}</span>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="flex justify-between text-stone-600">
+            <span>Delivery</span>
+            <span>{totals.shipping ? money(totals.shipping) : 'Select location on map'}</span>
+          </div>
+          <p className="text-xs leading-6 text-stone-600">
+            Delivery charges are calculated automatically based on your pinned delivery area.
+          </p>
+        </>
+      )}
+      <div className="flex justify-between border-t border-stone-300 pt-5 text-lg font-medium">
+        <span>Total <span className="text-xs font-normal">INR</span></span>
+        <span>{money(totals.total)}</span>
+      </div>
+    </div>
+  );
 }
 function CheckoutForm({
   items,
@@ -348,6 +431,10 @@ function CheckoutForm({
     state: typeof a?.state === 'string' ? a.state : '',
     pin: typeof a?.pin === 'string' ? a.pin : '',
     landmark: typeof a?.landmark === 'string' ? a.landmark : '',
+    latitude: typeof a?.latitude === 'number' ? a.latitude : null,
+    longitude: typeof a?.longitude === 'number' ? a.longitude : null,
+    placeId: typeof a?.placeId === 'string' ? a.placeId : null,
+    formattedAddress: typeof a?.formattedAddress === 'string' ? a.formattedAddress : null,
   });
   const [selectedAddressId, setSelectedAddressId] = useState<string>('');
   const [saveAddress, setSaveAddress] = useState(true);
@@ -363,8 +450,53 @@ function CheckoutForm({
       state: draft.state || initialAddress?.state || '',
       pin: draft.pin || initialAddress?.pin || '',
       landmark: draft.landmark || initialAddress?.landmark || '',
+      latitude: typeof draft.latitude === 'number' ? draft.latitude : initialAddress?.latitude ?? null,
+      longitude: typeof draft.longitude === 'number' ? draft.longitude : initialAddress?.longitude ?? null,
+      placeId: typeof draft.placeId === 'string' ? draft.placeId : initialAddress?.placeId ?? null,
+      formattedAddress:
+        typeof draft.formattedAddress === 'string'
+          ? draft.formattedAddress
+          : initialAddress?.formattedAddress ?? null,
     };
   });
+  const [activeZones, setActiveZones] = useState<ActiveDeliveryLocationSummary[]>([]);
+  const [deliveryCheck, setDeliveryCheck] = useState<DeliveryAvailabilityResult | null>(null);
+  const [checkingDelivery, setCheckingDelivery] = useState(false);
+
+  useEffect(() => {
+    fetchActiveDeliveryLocations()
+      .then(setActiveZones)
+      .catch(() => setActiveZones([]));
+  }, []);
+
+  useEffect(() => {
+    if (typeof address.latitude !== 'number' || typeof address.longitude !== 'number') {
+      setDeliveryCheck(null);
+      return;
+    }
+    let cancelled = false;
+    setCheckingDelivery(true);
+    checkDeliveryAvailability(address.latitude, address.longitude)
+      .then((res) => {
+        if (!cancelled) setDeliveryCheck(res);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDeliveryCheck({
+            deliverable: false,
+            message: 'Unable to verify delivery availability right now.',
+            deliveryLocation: null,
+          });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingDelivery(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [address.latitude, address.longitude]);
+
   useEffect(() => {
     if (addressOnly || !initialAddress) return;
     setAddress((prev) => ({
@@ -396,7 +528,7 @@ function CheckoutForm({
   const [consent, setConsent] = useState(false);
   const [formError, setFormError] = useState('');
   const errorRef = useRef<HTMLDivElement>(null);
-  const fields: { key: keyof Address; title: string; auto: string; type?: string; wide?: boolean }[] = [
+  const fields: { key: 'name' | 'mobile' | 'email' | 'address' | 'city' | 'state' | 'pin' | 'landmark'; title: string; auto: string; type?: string; wide?: boolean }[] = [
     { key: 'name', title: 'Full name', auto: 'name', wide: true },
     { key: 'mobile', title: 'Mobile number', auto: 'tel', type: 'tel' },
     { key: 'email', title: 'Email address', auto: 'email', type: 'email' },
@@ -406,8 +538,15 @@ function CheckoutForm({
     { key: 'pin', title: 'PIN code', auto: 'postal-code' },
     { key: 'landmark', title: 'Landmark (optional)', auto: 'off' },
   ];
-  const orderTotals = cartTotals(items, shippingConfig);
+  const deliveryOverride =
+    !quotedOrder && deliveryCheck?.deliverable && deliveryCheck.deliveryLocation
+      ? deliveryCheck.deliveryLocation.totalDeliveryCharge
+      : null;
+  const orderTotals = cartTotals(items, shippingConfig, deliveryOverride);
   const overCodLimit = !addressOnly && orderTotals.total > codMaxOrderValue;
+  const hasCoordinates = typeof address.latitude === 'number' && typeof address.longitude === 'number';
+  const unserviceable = !addressOnly && hasCoordinates && !checkingDelivery && deliveryCheck?.deliverable === false;
+  const missingMapPin = !addressOnly && !hasCoordinates;
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -420,6 +559,10 @@ function CheckoutForm({
       state: (address.state ?? '').trim(),
       pin: (address.pin ?? '').trim(),
       landmark: (address.landmark ?? '').trim(),
+      latitude: address.latitude ?? null,
+      longitude: address.longitude ?? null,
+      placeId: address.placeId ?? null,
+      formattedAddress: address.formattedAddress ?? null,
     };
     const next: typeof errors = {};
     if (cleaned.name.length < 2) next.name = 'Enter your full name (at least 2 characters).';
@@ -430,14 +573,23 @@ function CheckoutForm({
     if (!/^[1-9]\d{5}$/.test(cleaned.pin)) next.pin = 'Enter a valid 6-digit Indian PIN code.';
     setErrors(next);
     const missingSummary = Object.keys(next).map((k) => fields.find((f) => f.key === k)?.title || k).join(', ');
+    const mapIssue = !addressOnly
+      ? !hasCoordinates
+        ? 'Search or pin your exact delivery location on the map.'
+        : deliveryCheck?.deliverable === false
+          ? deliveryCheck.message
+          : ''
+      : '';
     setFormError(
       Object.keys(next).length
         ? `Please complete valid delivery details: ${missingSummary}.`
-        : consent || addressOnly
-          ? ''
-          : 'Please confirm your Cash on Delivery order details.',
+        : mapIssue
+          ? mapIssue
+          : consent || addressOnly
+            ? ''
+            : 'Please confirm your Cash on Delivery order details.',
     );
-    if (Object.keys(next).length || (!consent && !addressOnly) || overCodLimit) {
+    if (Object.keys(next).length || mapIssue || (!consent && !addressOnly) || overCodLimit) {
       requestAnimationFrame(() => {
         errorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         errorRef.current?.focus({ preventScroll: true });
@@ -457,13 +609,66 @@ function CheckoutForm({
     <form noValidate onSubmit={(e) => void submit(e)} className="min-w-0"><h2 className="text-2xl tracking-tight">{addressOnly ? 'A place for your everyday.' : 'Your details, then you’re all set.'}</h2><p className="mt-3 text-sm leading-7 text-stone-600">Delivery address: India. Fields marked * are required.</p>
       {!addressOnly && savedAddresses.length > 0 && <label className="mt-5 block text-sm">Use a saved address<select value={selectedAddressId} onChange={e => { const val = e.target.value; setSelectedAddressId(val); const chosen = savedAddresses.find(a => a.id === val); if (chosen) { setAddress(pickAddress(chosen)); setErrors({}); } }} className={fieldStyle}><option value="">Enter a new address or pick saved…</option>{savedAddresses.map(a => <option key={a.id} value={a.id}>{a.label} · {a.address}, {a.city}</option>)}</select></label>}
       {(Object.keys(errors).length > 0 || formError || submitError || overCodLimit) && <div ref={errorRef} tabIndex={-1} role="alert" className="mt-6 border border-red-700 bg-red-50 p-4 text-sm leading-7 text-red-800 outline-none">{submitError || (overCodLimit ? `Cash on Delivery is available up to ${money(codMaxOrderValue)}. Your order total is ${money(orderTotals.total)}.` : 'Please check the highlighted fields.')}{formError && <p>{formError}</p>}</div>}
+
+      <div className="mt-6">
+        <CustomerDeliveryMap
+          latitude={address.latitude ?? null}
+          longitude={address.longitude ?? null}
+          activeZones={activeZones}
+          onSelectLocation={(loc) => {
+            setAddress((prev) => ({
+              ...prev,
+              latitude: loc.lat,
+              longitude: loc.lng,
+              placeId: loc.placeId ?? prev.placeId ?? null,
+              formattedAddress: loc.formattedAddress ?? prev.formattedAddress ?? null,
+              address: loc.fromSearch && loc.road ? loc.road : prev.address || loc.road || '',
+              city: loc.city || prev.city,
+              state: loc.state || prev.state,
+              pin: loc.postalCode && /^[1-9]\d{5}$/.test(loc.postalCode) ? loc.postalCode : prev.pin,
+            }));
+            setErrors((prev) => ({ ...prev, city: undefined, state: undefined, pin: undefined }));
+          }}
+        />
+        <div className="mt-3">
+          {checkingDelivery ? (
+            <p className="border border-stone-300 bg-stone-50 px-3 py-2 text-xs text-stone-700">
+              Checking delivery availability for your pinned location…
+            </p>
+          ) : deliveryCheck?.deliverable && deliveryCheck.deliveryLocation ? (
+            <div className="border border-emerald-700/30 bg-emerald-50/70 p-3.5 text-xs text-stone-800">
+              <div className="flex flex-wrap items-center justify-between gap-2 font-medium text-emerald-950">
+                <span>Delivery Area: {deliveryCheck.deliveryLocation.name}</span>
+                <span>Total Delivery Charges: {money(deliveryCheck.deliveryLocation.totalDeliveryCharge)}</span>
+              </div>
+              <div className="mt-2 space-y-1 border-t border-emerald-900/15 pt-2 text-stone-700">
+                {deliveryCheck.deliveryLocation.breakdown.map((b, idx) => (
+                  <div key={`${b.label}-${idx}`} className="flex justify-between">
+                    <span>{b.label}</span>
+                    <span>{money(b.amount)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : unserviceable ? (
+            <div role="alert" className="border border-red-700 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-900">
+              {deliveryCheck?.message || "Sorry, we currently don't deliver to this location."}
+            </div>
+          ) : (
+            <p className="border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+              Pin your delivery location on the map above to verify serviceability and calculate exact delivery charges.
+            </p>
+          )}
+        </div>
+      </div>
+
       <div className="mt-6 grid gap-5 sm:grid-cols-2">{fields.map((f, index) => <div key={f.key} className={f.wide ? 'sm:col-span-2' : ''}>{index === 3 && <h3 className="mb-6 mt-4 border-t border-stone-200 pt-6 text-xl">Delivery address</h3>}<label htmlFor={`checkout-${f.key}`} className="block text-sm">{f.title}{f.key !== 'landmark' && ' *'}</label><input id={`checkout-${f.key}`} required={f.key !== 'landmark'} aria-invalid={!!errors[f.key]} aria-describedby={errors[f.key] ? `error-${f.key}` : undefined} type={f.type || 'text'} autoComplete={f.auto} inputMode={f.key === 'pin' ? 'numeric' : undefined} maxLength={f.key === 'pin' ? 6 : undefined} value={address[f.key]} onChange={e => { setSelectedAddressId(''); setAddress({ ...address, [f.key]: e.target.value }); setErrors({ ...errors, [f.key]: undefined }); }} className={`mt-2 min-h-12 w-full border bg-transparent px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-600 ${errors[f.key] ? 'border-red-700' : 'border-stone-300'}`} />{errors[f.key] && <p id={`error-${f.key}`} className="mt-2 text-sm text-red-800">{errors[f.key]}</p>}</div>)}</div>
       {!addressOnly && isAuthenticated && !selectedAddressId && <label className="mt-5 flex min-h-11 items-center gap-3 text-sm text-stone-700"><input type="checkbox" checked={saveAddress} onChange={e => setSaveAddress(e.target.checked)} className="h-4 w-4 accent-stone-800" />Save this delivery address to my account</label>}
       {!addressOnly && <><fieldset className="mt-8 border-t border-stone-200 pt-6"><legend className="text-xl">Payment method</legend><label className="mt-3 flex min-h-16 items-center gap-3 border border-stone-800 p-4 text-sm"><input type="radio" name="payment" checked readOnly className="h-4 w-4 accent-stone-800" /><span className="flex-1 font-medium">Cash on Delivery (COD)<span className="mt-1 block text-xs font-normal text-stone-600">Pay {money(orderTotals.total)} when your order arrives (eligible up to {money(codMaxOrderValue)}).</span></span><Icon name="check" /></label></fieldset><label className="mt-6 flex min-h-11 items-start gap-3 text-sm leading-6"><input type="checkbox" checked={consent} onChange={e => { setConsent(e.target.checked); if (e.target.checked && Object.keys(errors).length === 0) setFormError(''); }} className="mt-1 h-4 w-4 shrink-0 accent-stone-800" /><span>I confirm these delivery details and authorize this Cash on Delivery order. *</span></label></>}
       {(formError || submitError || overCodLimit) && !addressOnly && <div role="alert" className="mt-4 border-l-2 border-red-700 bg-red-50 px-4 py-3 text-sm text-red-800">{submitError || (overCodLimit ? `Cash on Delivery is available up to ${money(codMaxOrderValue)}.` : formError)}</div>}
-      <button type="submit" disabled={submitting || (!addressOnly && !items.length) || overCodLimit} className={`${button} mt-6 w-full disabled:bg-stone-500`}>{submitting ? 'Placing order…' : addressOnly ? 'Save Delivery Address' : `${quotedOrder ? 'Place Accepted-Quote Order' : 'Place COD Order'} · ${money(orderTotals.total)}`}<Icon name="arrow" /></button><button type="button" className="mt-4 min-h-11 w-full text-sm underline" onClick={back}>{addressOnly ? 'Cancel' : quotedOrder ? 'Back to My Enquiry' : 'Back to cart'}</button>
+      <button type="submit" disabled={submitting || (!addressOnly && (!items.length || checkingDelivery || unserviceable || missingMapPin)) || overCodLimit} className={`${button} mt-6 w-full disabled:cursor-not-allowed disabled:bg-stone-500`}>{submitting ? 'Placing order…' : addressOnly ? 'Save Delivery Address' : unserviceable ? 'Delivery unavailable for this area' : `${quotedOrder ? 'Place Accepted-Quote Order' : 'Place COD Order'} · ${money(orderTotals.total)}`}<Icon name="arrow" /></button><button type="button" className="mt-4 min-h-11 w-full text-sm underline" onClick={back}>{addressOnly ? 'Cancel' : quotedOrder ? 'Back to My Enquiry' : 'Back to cart'}</button>
     </form>
-    {!addressOnly && <aside className="min-w-0 border border-stone-200 bg-[#f1f0ea] p-5 md:p-7 lg:sticky lg:top-6"><h2 className="text-xl font-medium">Your order</h2>{items.map(item => <CartLine key={item.key} item={item} />)}<div className="mt-6"><OrderTotals items={items} shippingConfig={shippingConfig} /></div><p className="mt-6 text-xs leading-6 text-stone-600">No card details required. Cash on Delivery order protected by atomic stock reservation and duplicate-retry protection.</p></aside>}
+    {!addressOnly && <aside className="min-w-0 border border-stone-200 bg-[#f1f0ea] p-5 md:p-7 lg:sticky lg:top-6"><h2 className="text-xl font-medium">Your order</h2>{items.map(item => <CartLine key={item.key} item={item} />)}<div className="mt-6"><OrderTotals items={items} shippingConfig={shippingConfig} deliveryLocation={!quotedOrder ? deliveryCheck?.deliveryLocation : null} /></div><p className="mt-6 text-xs leading-6 text-stone-600">No card details required. Cash on Delivery order protected by atomic stock reservation, authoritative boundary verification, and duplicate-retry protection.</p></aside>}
   </div>;
 }
 function AccountView({
@@ -571,6 +776,10 @@ function AccountView({
             city: address.city,
             state: address.state,
             postalCode: address.pin,
+            ...(typeof address.latitude === 'number' ? { latitude: address.latitude } : {}),
+            ...(typeof address.longitude === 'number' ? { longitude: address.longitude } : {}),
+            ...(address.placeId ? { placeId: address.placeId } : {}),
+            ...(address.formattedAddress ? { formattedAddress: address.formattedAddress } : {}),
           };
           const savedRecord = editing === 'new' ? await createMyAddress(payload) : await updateMyAddress(editing, payload);
           const mapped = mapSavedAddressToUi(savedRecord, authApi.user.email);
@@ -737,6 +946,20 @@ function variantStock(p: Product, colour: number, material: number, size: string
     size,
   );
   return match ? match.availableStock : 0;
+}
+function pickAvailableSize(sizes: string[], hasStock: (s: string) => boolean): string {
+  const ordered = sizes.includes('M') ? ['M', ...sizes.filter((s) => s !== 'M')] : sizes;
+  return ordered.find((s) => hasStock(s)) ?? '';
+}
+function findDefaultProductSelection(p: Product): { colour: number; material: number; size: string } {
+  if (!p.inStock) return { colour: 0, material: 0, size: '' };
+  for (let c = 0; c < Math.max(1, p.colors.length); c++) {
+    for (let m = 0; m < Math.max(1, p.materials.length); m++) {
+      const s = pickAvailableSize(p.sizes, (sz) => variantStock(p, c, m, sz) > 0);
+      if (s) return { colour: c, material: m, size: s };
+    }
+  }
+  return { colour: 0, material: 0, size: '' };
 }
 type PrintZone = {
   name: string;
@@ -2498,7 +2721,12 @@ function DesignPurchase({
   const [selectedZoneId, setSelectedZoneId] = useState('');
   const [selectedSizeId, setSelectedSizeId] = useState('');
   const [colourIndex, setColourIndex] = useState(0);
-  const [size, setSize] = useState('');
+  const [size, setSize] = useState(() =>
+    pickAvailableSize(
+      product?.sizes ?? [],
+      (s) => (product?.colours[0]?.stock[s] ?? 10) > 0,
+    ),
+  );
   const [quantity, setQuantity] = useState(1);
   const [angle, setAngle] = useState(0);
   const [added, setAdded] = useState(false);
@@ -2514,6 +2742,9 @@ function DesignPurchase({
       .then(([detail, cfg]) => {
         if (!active) return;
         setLiveProduct(detail);
+        const sel = findDefaultProductSelection(detail);
+        setColourIndex(sel.colour);
+        setSize(sel.size);
         const compatibleZoneIds = new Set(design.compatibleZones.map((z) => z.id));
         const matchingZones = cfg.printZones.filter((pz) =>
           compatibleZoneIds.size ? compatibleZoneIds.has(pz.printZoneId) : true,
@@ -2617,9 +2848,9 @@ function DesignPurchase({
     : product.placements;
 
   return <section className="mx-auto max-w-[1440px] px-5 py-8 md:px-10 lg:px-16"><nav aria-label="Breadcrumb" className="mb-7 flex flex-wrap items-center gap-3 text-sm text-stone-600"><button onClick={browse} className="min-h-11 underline">Explore Designs</button><span>/</span><span>{design.name}</span></nav><div className="grid items-start gap-9 lg:grid-cols-[1.15fr_1fr] lg:gap-14"><div className="min-w-0 lg:sticky lg:top-5"><DesignViewer design={design} product={product} colour={colour.hex} angle={angle} setAngle={setAngle} placementsOverride={activePlacements} /><div className="mt-5 flex gap-4 border border-stone-200 p-4"><Photo src={design.artwork} alt={`${design.name} original artwork`} className="h-24 w-20 shrink-0 object-contain" /><div><p className="text-xs tracking-widest text-stone-600">THE ORIGINAL ARTWORK</p><p className="mt-2 text-lg font-medium">{design.name}</p><p className="mt-2 text-xs leading-6 text-stone-600">Curated MANOC placement. Select your piece, compatible print zone, and print size.</p></div></div></div><div className="min-w-0"><p className="mb-4 text-xs tracking-widest text-stone-600">MANOC ORIGINALS / {design.category.toUpperCase()}</p><h1 className="text-4xl font-medium tracking-tight md:text-5xl">{design.name}<span className="mt-2 block font-serif italic font-normal">For your everyday.</span></h1><div className="my-6 flex flex-wrap items-center justify-between gap-3"><p className="text-2xl">{money(displayedUnitPrice)}<span className="ml-2 text-sm text-stone-600">per piece</span></p><span className="border border-stone-300 px-3 py-2 text-xs">DESIGN &amp; PRINT INCLUDED</span></div><p className="mb-7 text-sm leading-7 text-stone-600">{design.story}</p>
-      <div className="space-y-6"><fieldset><legend className="mb-3 text-sm font-medium">Choose your piece</legend><div className="flex flex-wrap gap-2">{design.products.map((p, i) => <button key={`${p.productId ?? p.type}-${i}`} aria-pressed={productIndex === i} onClick={() => { setProductIndex(i); setColourIndex(0); setSize(''); setQuantity(1); setAdded(false); setPricing(null); }} className={`min-h-11 border px-4 text-sm focus-visible:ring-2 ${productIndex === i ? 'border-stone-800 bg-stone-800 text-white' : 'border-stone-300'}`}>{p.type}</button>)}</div><p className="mt-3 text-sm text-stone-600">{product.material}</p></fieldset>
-      <fieldset><legend className="mb-3 text-sm">Colour — <strong className="font-medium">{colour.name}</strong></legend><div className="flex flex-wrap gap-2">{effectiveColors.map((c, i) => <button key={c.name} aria-pressed={colourIndex === i} onClick={() => { setColourIndex(i); setQuantity(1); setAdded(false); }} className={`flex min-h-11 items-center gap-2 border px-3 text-sm focus-visible:ring-2 ${colourIndex === i ? 'border-stone-800 ring-1 ring-stone-800' : 'border-stone-300'}`}><span className="h-4 w-4 rounded-full border border-black/20" style={{ background: c.hex }} />{c.name}</button>)}</div></fieldset>
-      <fieldset><legend className="mb-3 text-sm">{effectiveSizes.length === 1 ? 'Size' : 'Select size — required'}</legend><div className="flex flex-wrap gap-2">{effectiveSizes.map(s => {
+      <div className="space-y-6"><fieldset><legend className="mb-3 text-sm font-medium">Choose your piece</legend><div className="flex flex-wrap gap-2">{design.products.map((p, i) => <button key={`${p.productId ?? p.type}-${i}`} aria-pressed={productIndex === i} onClick={() => { setProductIndex(i); setColourIndex(0); setSize(pickAvailableSize(p.sizes, (s) => (p.colours[0]?.stock[s] ?? 10) > 0)); setQuantity(1); setAdded(false); setPricing(null); }} className={`min-h-11 border px-4 text-sm focus-visible:ring-2 ${productIndex === i ? 'border-stone-800 bg-stone-800 text-white' : 'border-stone-300'}`}>{p.type}</button>)}</div><p className="mt-3 text-sm text-stone-600">{product.material}</p></fieldset>
+      <fieldset><legend className="mb-3 text-sm">Colour — <strong className="font-medium">{colour.name}</strong></legend><div className="flex flex-wrap gap-2">{effectiveColors.map((c, i) => <button key={c.name} aria-pressed={colourIndex === i} onClick={() => { setColourIndex(i); setQuantity(1); setAdded(false); if (liveProduct) { const nextSizes = liveProduct.sizes; if (!chosenSize || !findMatchingVariant(liveProduct, c.name, liveProduct.materials[0]?.name ?? 'Standard finish', chosenSize)?.availableStock) { setSize(pickAvailableSize(nextSizes, (s) => (findMatchingVariant(liveProduct, c.name, liveProduct.materials[0]?.name ?? 'Standard finish', s)?.availableStock ?? 0) > 0)); } } }} className={`flex min-h-11 items-center gap-2 border px-3 text-sm focus-visible:ring-2 ${colourIndex === i ? 'border-stone-800 ring-1 ring-stone-800' : 'border-stone-300'}`}><span className="h-4 w-4 rounded-full border border-black/20" style={{ background: c.hex }} />{c.name}</button>)}</div></fieldset>
+      <fieldset><legend className="mb-3 text-sm">Size</legend><div className="flex flex-wrap gap-2">{effectiveSizes.map(s => {
         const sizeVariant = liveProduct ? findMatchingVariant(liveProduct, colour.name, liveProduct.materials[0]?.name ?? 'Standard finish', s) : undefined;
         const sizeAvailable = liveProduct ? (sizeVariant ? sizeVariant.availableStock > 0 : false) : true;
         return <button key={s} disabled={!sizeAvailable} aria-pressed={chosenSize === s} onClick={() => { setSize(s); setQuantity(1); setAdded(false); }} className={`min-h-11 min-w-11 border px-3 text-sm focus-visible:ring-2 disabled:cursor-not-allowed disabled:border-dashed disabled:bg-stone-100 disabled:text-stone-600 disabled:line-through ${chosenSize === s ? 'border-stone-800 bg-stone-800 text-white' : 'border-stone-300'}`}>{s}</button>;
@@ -2737,9 +2968,10 @@ function ProductPurchase({
   onAddConfigured?: (item: BagItem) => void;
   onCustomise: () => void;
 }) {
-  const [colour, setColour] = useState(0);
-  const [material, setMaterial] = useState(0);
-  const [chosenSize, setChosenSize] = useState(product.sizes.length === 1 ? product.sizes[0] : '');
+  const [defaultSel] = useState(() => findDefaultProductSelection(product));
+  const [colour, setColour] = useState(defaultSel.colour);
+  const [material, setMaterial] = useState(defaultSel.material);
+  const [chosenSize, setChosenSize] = useState(defaultSel.size);
   const [quantity, setQuantity] = useState(1);
 
   // Workflow B: Predefined MANOC Design customization right on product detail
@@ -2787,8 +3019,8 @@ function ProductPurchase({
   const anyStock = (c: number, m: number) => product.sizes.some(s => variantStock(product, c, m, s) > 0);
   function choose(c: number, m: number) {
     setColour(c); setMaterial(m); setQuantity(1);
-    if (chosenSize && !variantStock(product, c, m, chosenSize)) {
-      setChosenSize(product.sizes.length === 1 ? product.sizes[0] : '');
+    if (!chosenSize || !variantStock(product, c, m, chosenSize)) {
+      setChosenSize(pickAvailableSize(product.sizes, (s) => variantStock(product, c, m, s) > 0));
     }
   }
 
@@ -2840,7 +3072,7 @@ function ProductPurchase({
     <p className="text-sm leading-7 text-stone-600">{product.description}</p>
     <fieldset><legend className="mb-3 text-sm">Colour — <span className="font-medium">{colourName}</span></legend><div className="flex flex-wrap gap-2">{product.colors.map((c, index) => <button key={`${c}-${index}`} disabled={!anyStock(index, material)} onClick={() => choose(index, material)} aria-pressed={colour === index} className={`${optionClass} flex items-center gap-2 ${colour === index ? 'border-stone-800 ring-1 ring-stone-800' : 'border-stone-300'}`}><span className="h-4 w-4 shrink-0 rounded-full border border-black/15" style={{ background: c }} />{product.colorNames[index]}</button>)}</div></fieldset>
     <fieldset><legend className="mb-3 text-sm">Material</legend><div className="flex flex-wrap gap-2">{product.materials.map((m, index) => <button key={m.name} disabled={!anyStock(colour, index)} aria-pressed={material === index} onClick={() => choose(colour, index)} className={`${optionClass} ${material === index ? 'border-stone-800 bg-stone-800 text-white' : 'border-stone-300'}`}>{m.name}{m.extra > 0 ? ` (+${money(m.extra)})` : ''}</button>)}</div></fieldset>
-    <fieldset><legend className="mb-3 text-sm">{product.sizes.length === 1 ? 'Size' : 'Select your size — required'}</legend><div className="flex flex-wrap gap-2">{product.sizes.map(s => <button key={s} disabled={!variantStock(product, colour, material, s)} aria-pressed={chosenSize === s} onClick={() => { setChosenSize(s); setQuantity(1); }} className={`${optionClass} min-w-11 ${chosenSize === s ? 'border-stone-800 bg-stone-800 text-white' : 'border-stone-300'}`}>{s}</button>)}</div><p className="mt-2 text-xs text-stone-600">Crossed-out options are unavailable for this configuration.</p></fieldset>
+    <fieldset><legend className="mb-3 text-sm">Size</legend><div className="flex flex-wrap gap-2">{product.sizes.map(s => <button key={s} disabled={!variantStock(product, colour, material, s)} aria-pressed={chosenSize === s} onClick={() => { setChosenSize(s); setQuantity(1); }} className={`${optionClass} min-w-11 ${chosenSize === s ? 'border-stone-800 bg-stone-800 text-white' : 'border-stone-300'}`}>{s}</button>)}</div><p className="mt-2 text-xs text-stone-600">Crossed-out options are unavailable for this configuration.</p></fieldset>
 
     {product.allowPredefinedDesigns && (
       <div className="border border-stone-300 bg-[#f1f0ea] p-4">
@@ -3374,6 +3606,10 @@ function StorefrontApp() {
             city: address.city,
             state: address.state,
             postalCode: address.pin,
+            ...(typeof address.latitude === 'number' ? { latitude: address.latitude } : {}),
+            ...(typeof address.longitude === 'number' ? { longitude: address.longitude } : {}),
+            ...(address.placeId ? { placeId: address.placeId } : {}),
+            ...(address.formattedAddress ? { formattedAddress: address.formattedAddress } : {}),
           });
           resolvedAddressId = createdAddr.id;
           const uiAddr = mapSavedAddressToUi(createdAddr, authUser.email);
@@ -3387,7 +3623,16 @@ function StorefrontApp() {
         pendingCustomCheckout.quote.id,
         {
           ...(resolvedAddressId
-            ? { addressId: resolvedAddressId }
+            ? {
+                addressId: resolvedAddressId,
+                ...(typeof address.latitude === 'number' && typeof address.longitude === 'number'
+                  ? {
+                      latitude: address.latitude,
+                      longitude: address.longitude,
+                      placeId: address.placeId ?? undefined,
+                    }
+                  : {}),
+              }
             : {
                 address: {
                   fullName: address.name,
@@ -3399,6 +3644,10 @@ function StorefrontApp() {
                   state: address.state,
                   postalCode: address.pin,
                   country: 'India',
+                  ...(typeof address.latitude === 'number' ? { latitude: address.latitude } : {}),
+                  ...(typeof address.longitude === 'number' ? { longitude: address.longitude } : {}),
+                  ...(address.placeId ? { placeId: address.placeId } : {}),
+                  ...(address.formattedAddress ? { formattedAddress: address.formattedAddress } : {}),
                 },
               }),
           paymentMethod: 'COD',
@@ -3477,6 +3726,10 @@ function StorefrontApp() {
               city: address.city,
               state: address.state,
               postalCode: address.pin,
+              ...(typeof address.latitude === 'number' ? { latitude: address.latitude } : {}),
+              ...(typeof address.longitude === 'number' ? { longitude: address.longitude } : {}),
+              ...(address.placeId ? { placeId: address.placeId } : {}),
+              ...(address.formattedAddress ? { formattedAddress: address.formattedAddress } : {}),
             });
             resolvedAddressId = createdAddr.id;
             const uiAddr = mapSavedAddressToUi(createdAddr, authUser.email);
@@ -3489,7 +3742,16 @@ function StorefrontApp() {
         const created = await placeCodOrderOnServer(
           {
             ...(resolvedAddressId
-              ? { addressId: resolvedAddressId }
+              ? {
+                  addressId: resolvedAddressId,
+                  ...(typeof address.latitude === 'number' && typeof address.longitude === 'number'
+                    ? {
+                        latitude: address.latitude,
+                        longitude: address.longitude,
+                        placeId: address.placeId ?? undefined,
+                      }
+                    : {}),
+                }
               : {
                   address: {
                     fullName: address.name,
@@ -3501,6 +3763,10 @@ function StorefrontApp() {
                     state: address.state,
                     postalCode: address.pin,
                     country: 'India',
+                    ...(typeof address.latitude === 'number' ? { latitude: address.latitude } : {}),
+                    ...(typeof address.longitude === 'number' ? { longitude: address.longitude } : {}),
+                    ...(address.placeId ? { placeId: address.placeId } : {}),
+                    ...(address.formattedAddress ? { formattedAddress: address.formattedAddress } : {}),
                   },
                 }),
             paymentMethod: 'COD',
@@ -3855,7 +4121,7 @@ function StorefrontApp() {
         })()}
         {page === 'My Orders' && <><div className="flex flex-wrap items-end justify-between gap-5"><div><p className="mb-3 text-xs tracking-widest text-stone-600">YOUR MANOC / ORDER HISTORY</p><h1 className="text-4xl font-medium tracking-tight md:text-5xl">Your everyday, on record.</h1></div>{authUser && <button className={secondaryButton} onClick={() => void refreshOrdersList()}>Refresh orders</button>}</div><p className="mt-4 text-sm leading-7 text-stone-600">{authUser ? 'Live orders synced from your MANOC account.' : 'Sign in to view your persisted MANOC orders.'}</p><div className="mt-9 space-y-4">{ordersLoading ? <p className="text-sm text-stone-600">Loading your orders…</p> : displayedOrders.length ? displayedOrders.map(order => <button key={order.reference} onClick={() => openPage('Order Confirmation', order.reference)} className="flex w-full flex-wrap items-center justify-between gap-5 border border-stone-200 p-6 text-left hover:bg-stone-100 focus-visible:ring-2"><div><p className="text-sm font-medium">{order.reference}</p><p className="mt-2 text-sm leading-6 text-stone-600">{new Date(order.createdAt).toLocaleDateString()} · {order.items.reduce((s, i) => s + i.qty, 0)} pieces</p><p className="mt-2 text-sm">{order.items.map(i => i.name).join(', ')}</p></div><div className="flex flex-wrap items-center gap-5"><span className="border border-stone-300 bg-[#eeede6] px-3 py-2 text-xs">{order.statusLabel === 'CANCELLED' ? 'Cancelled' : orderStages[order.stage || 0]}</span><span className="text-sm">{money(order.total)} · COD</span><Icon name="arrow" /></div></button>) : <div className="border border-dashed border-stone-300 p-8"><p className="font-serif text-3xl italic">Your everyday story starts here.</p><p className="mt-4 text-sm leading-7 text-stone-600">No orders yet. Your first purchase or accepted custom quotation will appear here after checkout.</p><button className={`${button} mt-5`} onClick={() => navigate('Shop')}>Discover the collection</button></div>}</div></>}
         {page === 'Order Confirmation' && shownOrder && <OrderTracking order={shownOrder} canceling={cancelingOrder} cancelOrder={shownOrder.id ? (reason) => { void handleCancelOrder(shownOrder.id!, reason); } : undefined} contact={() => openPage('Contact', shownOrder.reference)} />}
-        {page === 'Order Confirmation' && (shownOrder ? <div className="mx-auto max-w-5xl"><div className="mb-9 bg-[#eeede6] p-7 md:p-10"><Icon name="check" /><p className="mb-3 mt-6 text-xs tracking-widest">THANK YOU FOR MAKING IT MANOC</p><h1 className="text-4xl font-medium tracking-tight">{shownOrder.statusLabel === 'CANCELLED' ? 'Order cancelled.' : 'Your order is confirmed.'}</h1><p className="mt-5 text-sm leading-7 text-stone-600">Order {shownOrder.reference} · {new Date(shownOrder.createdAt).toLocaleString()}</p></div><div className="grid gap-9 md:grid-cols-[1.2fr_0.8fr]"><div className="min-w-0"><h2 className="text-2xl">Your order</h2>{shownOrder.items.map(item => <CartLine key={item.key} item={item} productList={catalogProducts} />)}{shownOrder.items.filter(i => i.custom).map(i => <button key={i.key} className="min-h-11 text-sm underline" onClick={() => openEnquiry(i.custom!.reference)}>View linked enquiry {i.custom!.reference}</button>)}</div><div className="min-w-0"><h2 className="text-xl">Delivery details</h2><address className="mt-4 text-sm not-italic leading-7 text-stone-600">{shownOrder.address.name}<br />{shownOrder.address.address}<br />{shownOrder.address.city}, {shownOrder.address.state} {shownOrder.address.pin}<br />{shownOrder.address.landmark && <>{shownOrder.address.landmark}<br /></>}{shownOrder.address.mobile}<br />{shownOrder.address.email}</address><div className="my-6 border-y border-stone-200 py-5 text-sm"><p className="font-medium">Cash on Delivery</p><p className="mt-2 text-stone-600">Amount payable: {money(shownOrder.total)} · {shownOrder.paymentStatus ?? 'PENDING'}</p></div><div className="space-y-4 text-sm"><div className="flex justify-between"><span>Subtotal</span><span>{money(shownOrder.subtotal)}</span></div><div className="flex justify-between text-stone-600"><span>Delivery</span><span>{shownOrder.shipping ? money(shownOrder.shipping) : 'Complimentary'}</span></div><div className="flex justify-between border-t border-stone-300 pt-5 text-lg font-medium"><span>Total <span className="text-xs font-normal">INR</span></span><span>{money(shownOrder.total)}</span></div></div></div></div><div className="mt-9 flex flex-wrap gap-4"><button className={button} onClick={() => navigate('Shop')}>Continue Shopping <Icon name="arrow" /></button><button className="min-h-12 px-4 text-sm underline" onClick={() => openPage('My Orders')}>View My Orders</button></div></div> : <div className="border border-stone-200 p-8"><h1 className="text-3xl">Order not found.</h1><button className={`${button} mt-6`} onClick={() => openPage('My Orders')}>View My Orders</button></div>)}
+        {page === 'Order Confirmation' && (shownOrder ? <div className="mx-auto max-w-5xl"><div className="mb-9 bg-[#eeede6] p-7 md:p-10"><Icon name="check" /><p className="mb-3 mt-6 text-xs tracking-widest">THANK YOU FOR MAKING IT MANOC</p><h1 className="text-4xl font-medium tracking-tight">{shownOrder.statusLabel === 'CANCELLED' ? 'Order cancelled.' : 'Your order is confirmed.'}</h1><p className="mt-5 text-sm leading-7 text-stone-600">Order {shownOrder.reference} · {new Date(shownOrder.createdAt).toLocaleString()}</p></div><div className="grid gap-9 md:grid-cols-[1.2fr_0.8fr]"><div className="min-w-0"><h2 className="text-2xl">Your order</h2>{shownOrder.items.map(item => <CartLine key={item.key} item={item} productList={catalogProducts} />)}{shownOrder.items.filter(i => i.custom).map(i => <button key={i.key} className="min-h-11 text-sm underline" onClick={() => openEnquiry(i.custom!.reference)}>View linked enquiry {i.custom!.reference}</button>)}</div><div className="min-w-0"><h2 className="text-xl">Delivery details</h2><address className="mt-4 text-sm not-italic leading-7 text-stone-600">{shownOrder.address.name}<br />{shownOrder.address.address}<br />{shownOrder.address.city}, {shownOrder.address.state} {shownOrder.address.pin}<br />{shownOrder.address.landmark && <>{shownOrder.address.landmark}<br /></>}{shownOrder.deliveryAreaName && <>Area: {shownOrder.deliveryAreaName}<br /></>}{shownOrder.address.mobile}<br />{shownOrder.address.email}</address><div className="my-6 border-y border-stone-200 py-5 text-sm"><p className="font-medium">Cash on Delivery</p><p className="mt-2 text-stone-600">Amount payable: {money(shownOrder.total)} · {shownOrder.paymentStatus ?? 'PENDING'}</p></div><div className="space-y-4 text-sm"><div className="flex justify-between"><span>Subtotal</span><span>{money(shownOrder.subtotal)}</span></div>{shownOrder.deliveryChargesBreakdown?.length ? <div className="space-y-1.5 border-y border-stone-200 py-3">{shownOrder.deliveryAreaName && <div className="flex justify-between font-medium"><span>Delivery Area</span><span>{shownOrder.deliveryAreaName}</span></div>}{shownOrder.deliveryChargesBreakdown.map((b, idx) => <div key={`${b.label}-${idx}`} className="flex justify-between text-xs text-stone-600"><span>{b.label}</span><span>{money(b.amount)}</span></div>)}<div className="flex justify-between pt-1 font-medium"><span>Total Delivery Charges</span><span>{money(shownOrder.shipping)}</span></div></div> : <div className="flex justify-between text-stone-600"><span>Delivery</span><span>{shownOrder.shipping ? money(shownOrder.shipping) : 'Complimentary'}</span></div>}<div className="flex justify-between border-t border-stone-300 pt-5 text-lg font-medium"><span>Total <span className="text-xs font-normal">INR</span></span><span>{money(shownOrder.total)}</span></div></div></div></div><div className="mt-9 flex flex-wrap gap-4"><button className={button} onClick={() => navigate('Shop')}>Continue Shopping <Icon name="arrow" /></button><button className="min-h-12 px-4 text-sm underline" onClick={() => openPage('My Orders')}>View My Orders</button></div></div> : <div className="border border-stone-200 p-8"><h1 className="text-3xl">Order not found.</h1><button className={`${button} mt-6`} onClick={() => openPage('My Orders')}>View My Orders</button></div>)}
       </section>}
       {page === 'Home' && <>
         <section className="relative mx-auto grid min-h-[560px] max-w-[1600px] bg-[#e8e5dd] md:min-h-[590px] md:grid-cols-[44%_56%]">

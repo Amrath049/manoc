@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { AdminLoginPage } from "./components/AdminLoginPage";
 import { Breadcrumbs, ConfirmDialog, Pagination } from "./components/ui";
 import { AuthProvider, useAdminAuth, type AdminUser } from "./context/AuthContext";
@@ -59,6 +59,11 @@ const ProductionDetailPage = lazy(() =>
 const ShipmentsPage = lazy(() =>
   import("./OperationsWorkspace").then((module) => ({ default: module.ShipmentsPage })),
 );
+const DeliveryLocationsPage = lazy(() =>
+  import("./DeliveryLocationsWorkspace").then((module) => ({
+    default: module.DeliveryLocationsWorkspace,
+  })),
+);
 const SettingsPage = lazy(() =>
   import("./AdminManagementWorkspace").then((module) => ({ default: module.SettingsPage })),
 );
@@ -80,6 +85,7 @@ type IconName =
   | "inventory"
   | "production"
   | "shipments"
+  | "deliveryLocations"
   | "messages"
   | "settings"
   | "search"
@@ -175,6 +181,12 @@ const paths: Record<IconName, ReactNode> = {
       <path d="M3 6h11v12H3zM14 10h4l3 3v5h-7z" />
       <circle cx="7" cy="19" r="2" />
       <circle cx="18" cy="19" r="2" />
+    </>
+  ),
+  deliveryLocations: (
+    <>
+      <path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10Z" />
+      <circle cx="12" cy="11" r="2.2" />
     </>
   ),
   messages: (
@@ -291,6 +303,7 @@ const navigation = [
       { name: "Inventory", icon: "inventory" as IconName },
       { name: "Production", icon: "production" as IconName },
       { name: "Shipments", icon: "shipments" as IconName },
+      { name: "Delivery Locations", icon: "deliveryLocations" as IconName },
     ],
   },
   { label: "COMMUNICATION", items: [{ name: "Messages", icon: "messages" as IconName }] },
@@ -667,7 +680,10 @@ function Topbar({
                 ? "Overview"
                 : page.includes("Order") || page.includes("Enquir")
                   ? "Sales"
-                  : page.includes("Production") || page === "Inventory" || page === "Shipments"
+                  : page.includes("Production") ||
+                      page === "Inventory" ||
+                      page === "Shipments" ||
+                      page === "Delivery Locations"
                     ? "Operations"
                     : page === "Messages"
                       ? "Communication"
@@ -1462,6 +1478,7 @@ function AdminShell() {
           onLogout={() => void logout()}
         />
         <main className="p-4 sm:p-6 lg:p-8">
+          <WorkspaceErrorBoundary key={page}>
           <Suspense
             fallback={
               <div className="grid min-h-[60vh] place-items-center">
@@ -1541,6 +1558,8 @@ function AdminShell() {
               />
             ) : page === "Shipments" ? (
               <ShipmentsPage />
+            ) : page === "Delivery Locations" ? (
+              <DeliveryLocationsPage />
             ) : page === "Audit Logs" ? (
               <AuditLogsPage />
             ) : page === "Settings" ? (
@@ -1579,10 +1598,41 @@ function AdminShell() {
               <ComingSoon page={page} />
             )}
           </Suspense>
+          </WorkspaceErrorBoundary>
         </main>
       </div>
     </div>
   );
+}
+
+class WorkspaceErrorBoundary extends Component<
+  { children: ReactNode },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="rounded-lg border border-red-200 bg-red-50 p-6 text-xs text-danger">
+          <div className="font-semibold">Unable to render this admin workspace</div>
+          <div className="mt-1 text-slate-700">{this.state.error.message}</div>
+          <button
+            type="button"
+            onClick={() => this.setState({ error: null })}
+            className="mt-3 rounded-md bg-slate-900 px-3 py-1.5 font-semibold text-white"
+          >
+            Retry
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 export default function App() {

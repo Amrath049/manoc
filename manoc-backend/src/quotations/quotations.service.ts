@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
@@ -21,6 +22,7 @@ import {
 import { IdempotencyService } from '../common/services/idempotency.service';
 import { generateReferenceNumber, roundMoney } from '../common/utils/order.util';
 import { PrismaService } from '../database/prisma.service';
+import { DeliveryLocationsService } from '../delivery-locations/delivery-locations.service';
 import { PaymentsService } from '../payments/payments.service';
 import { UsersService } from '../users/users.service';
 import {
@@ -41,6 +43,7 @@ export class QuotationsService {
     private readonly paymentsService: PaymentsService,
     private readonly usersService: UsersService,
     private readonly idempotency: IdempotencyService,
+    @Optional() private readonly deliveryLocationsService?: DeliveryLocationsService,
   ) {}
 
   private computeTotals(
@@ -790,11 +793,27 @@ export class QuotationsService {
       dto.address,
     );
 
+    const lat = dto.latitude ?? addressSnapshot.latitude ?? null;
+    const lng = dto.longitude ?? addressSnapshot.longitude ?? null;
+    const resolvedDelivery =
+      this.deliveryLocationsService && typeof lat === 'number' && typeof lng === 'number'
+        ? await this.deliveryLocationsService.resolveByCoordinates(lat, lng)
+        : null;
+    if (
+      this.deliveryLocationsService &&
+      typeof lat === 'number' &&
+      typeof lng === 'number' &&
+      !resolvedDelivery
+    ) {
+      throw new BadRequestException("Sorry, we currently don't deliver to this location.");
+    }
+
     const requestHash = this.idempotency.computeRequestHash({
       userId,
       quotationId,
       paymentMethod,
       addressSnapshot,
+      deliveryLocationId: resolvedDelivery?.deliveryLocationId ?? null,
       customerNotes: dto.customerNotes?.trim() ?? '',
     });
 
@@ -884,7 +903,29 @@ export class QuotationsService {
             total: quotation.total,
             currency: quotation.currency,
             paymentMethod: paymentInit.method,
-            deliveryAddressSnapshot: addressSnapshot as unknown as Prisma.InputJsonValue,
+            deliveryAddressSnapshot: {
+              ...addressSnapshot,
+              ...(lat !== null && lng !== null ? { latitude: lat, longitude: lng } : {}),
+              ...(resolvedDelivery
+                ? {
+                    deliveryLocationId: resolvedDelivery.deliveryLocationId,
+                    deliveryLocationName: resolvedDelivery.deliveryLocationName,
+                  }
+                : {}),
+            } as unknown as Prisma.InputJsonValue,
+            deliveryLocationId: resolvedDelivery?.deliveryLocationId ?? null,
+            deliveryLocationNameSnapshot: resolvedDelivery?.deliveryLocationName ?? null,
+            deliveryLatitude: typeof lat === 'number' ? lat : null,
+            deliveryLongitude: typeof lng === 'number' ? lng : null,
+            deliveryChargesSnapshot: resolvedDelivery
+              ? ({
+                  deliveryLocationId: resolvedDelivery.deliveryLocationId,
+                  deliveryLocationName: resolvedDelivery.deliveryLocationName,
+                  defaultDeliveryCharge: resolvedDelivery.defaultDeliveryCharge,
+                  breakdown: resolvedDelivery.breakdown,
+                  totalDeliveryCharge: Number(quotation.shippingCharge),
+                } as unknown as Prisma.InputJsonValue)
+              : Prisma.JsonNull,
             customerNotes: dto.customerNotes?.trim() || quotation.customerNotes || null,
             idempotencyKey: cleanKey,
             items: {

@@ -418,9 +418,23 @@ export function OrderDetailPage({
                 </div>
               )}
               <div className="flex justify-between text-muted">
-                <span>Shipping</span>
+                <span>
+                  Delivery
+                  {order.deliveryLocationNameSnapshot ? ` (${order.deliveryLocationNameSnapshot})` : ""}
+                </span>
                 <span>₹{order.shippingCharge.toLocaleString("en-IN")}</span>
               </div>
+              {order.deliveryChargesSnapshot?.breakdown &&
+                order.deliveryChargesSnapshot.breakdown.length > 0 && (
+                  <div className="space-y-1 pl-3 text-[11px] text-muted">
+                    {order.deliveryChargesSnapshot.breakdown.map((b, idx) => (
+                      <div key={`${b.label}-${idx}`} className="flex justify-between">
+                        <span>{b.label}</span>
+                        <span>₹{Number(b.amount).toLocaleString("en-IN")}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               <div className="flex justify-between border-t border-border pt-2 text-sm font-bold">
                 <span>Total ({order.currency})</span>
                 <span>₹{order.total.toLocaleString("en-IN")}</span>
@@ -491,6 +505,23 @@ export function OrderDetailPage({
               {addr.landmark && <div className="text-muted">Landmark: {addr.landmark}</div>}
               <div className="mt-2 text-muted">{addr.phone || order.customer.phone}</div>
               <div className="text-muted">{addr.email || order.customer.email}</div>
+              {(order.deliveryLocationNameSnapshot ||
+                (typeof order.deliveryLatitude === "number" &&
+                  typeof order.deliveryLongitude === "number")) && (
+                <div className="mt-3 rounded border border-slate-200 bg-slate-50 px-3 py-2 text-[11px]">
+                  {order.deliveryLocationNameSnapshot && (
+                    <div className="font-semibold text-ink">
+                      Area: {order.deliveryLocationNameSnapshot}
+                    </div>
+                  )}
+                  {typeof order.deliveryLatitude === "number" &&
+                    typeof order.deliveryLongitude === "number" && (
+                      <div className="text-muted">
+                        Pin: {order.deliveryLatitude.toFixed(5)}, {order.deliveryLongitude.toFixed(5)}
+                      </div>
+                    )}
+                </div>
+              )}
             </div>
           </section>
 

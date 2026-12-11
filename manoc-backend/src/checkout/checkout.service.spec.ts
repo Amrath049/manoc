@@ -4,6 +4,7 @@ import { OrderStatus, PaymentMethod, PaymentProvider, PaymentStatus, ProductStat
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { CustomizationValidationService } from '../customization/customization-validation.service';
 import { PrismaService } from '../database/prisma.service';
+import { DeliveryLocationsService } from '../delivery-locations/delivery-locations.service';
 import { PaymentsService } from '../payments/payments.service';
 import { PricingEngineService } from '../pricing/pricing-engine.service';
 import { SettingsService } from '../settings/settings.service';
@@ -23,16 +24,19 @@ describe('CheckoutService', () => {
   };
   let paymentsService: { validateMethodEligibility: jest.Mock; initializeOrderPayment: jest.Mock };
   let pricingEngine: { calculateItemPrice: jest.Mock };
+  let deliveryLocationsService: { resolveByCoordinates: jest.Mock };
 
   const sampleAddress = {
     fullName: 'Aarav Mehta',
     phone: '9876543210',
     email: 'aarav@example.com',
     addressLine1: '24, Studio Apartments, 12th Main',
-    city: 'Bengaluru',
+    city: 'Brahmavara',
     state: 'Karnataka',
-    postalCode: '560038',
+    postalCode: '576213',
     country: 'India',
+    latitude: 13.4314,
+    longitude: 74.7459,
   };
 
   beforeEach(async () => {
@@ -124,6 +128,22 @@ describe('CheckoutService', () => {
       }),
     };
 
+    deliveryLocationsService = {
+      resolveByCoordinates: jest.fn().mockResolvedValue({
+        deliveryLocationId: 'loc-brahmavara',
+        deliveryLocationName: 'Brahmavara',
+        latitude: 13.4314,
+        longitude: 74.7459,
+        defaultDeliveryCharge: 40,
+        breakdown: [
+          { label: 'Delivery Charge', amount: 40, type: 'DEFAULT', description: null },
+          { label: 'Handling Charge', amount: 10, type: 'CUSTOM', description: null },
+          { label: 'Remote Area Charge', amount: 20, type: 'CUSTOM', description: null },
+        ],
+        totalDeliveryCharge: 70,
+      }),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         CheckoutService,
@@ -131,6 +151,7 @@ describe('CheckoutService', () => {
         { provide: CustomizationValidationService, useValue: { validateProductCustomization: jest.fn() } },
         { provide: PricingEngineService, useValue: pricingEngine },
         { provide: PaymentsService, useValue: paymentsService },
+        { provide: DeliveryLocationsService, useValue: deliveryLocationsService },
         {
           provide: SettingsService,
           useValue: {
@@ -199,5 +220,17 @@ describe('CheckoutService', () => {
       service.placeOrder('user-1', { address: sampleAddress }, 'idem-key-5678'),
     ).rejects.toThrow('Stock changed while placing order');
     expect(prisma.order.create).not.toHaveBeenCalled();
+  });
+
+  it('calculates authoritative delivery charges from coordinates and blocks unserviceable locations', async () => {
+    const validated = await service.validateCheckout('user-1', { address: sampleAddress });
+    expect(validated.shippingCharge).toBe(70);
+    expect(validated.total).toBe(1268);
+    expect(validated.deliveryArea?.name).toBe('Brahmavara');
+
+    deliveryLocationsService.resolveByCoordinates.mockResolvedValueOnce(null);
+    await expect(
+      service.validateCheckout('user-1', { address: sampleAddress }),
+    ).rejects.toThrow("Sorry, we currently don't deliver to this location.");
   });
 });

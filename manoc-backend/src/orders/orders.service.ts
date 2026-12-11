@@ -42,6 +42,11 @@ function serializeOrder(order: {
   shippingCharge: Prisma.Decimal;
   total: Prisma.Decimal;
   deliveryAddressSnapshot: Prisma.JsonValue;
+  deliveryLocationId?: string | null;
+  deliveryLocationNameSnapshot?: string | null;
+  deliveryLatitude?: number | null;
+  deliveryLongitude?: number | null;
+  deliveryChargesSnapshot?: Prisma.JsonValue | null;
   customerNotes: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -111,6 +116,11 @@ function serializeOrder(order: {
     shippingCharge: Number(order.shippingCharge),
     total: Number(order.total),
     deliveryAddressSnapshot: order.deliveryAddressSnapshot,
+    deliveryLocationId: order.deliveryLocationId ?? null,
+    deliveryLocationNameSnapshot: order.deliveryLocationNameSnapshot ?? null,
+    deliveryLatitude: order.deliveryLatitude ?? null,
+    deliveryLongitude: order.deliveryLongitude ?? null,
+    deliveryChargesSnapshot: order.deliveryChargesSnapshot ?? null,
     customerNotes: order.customerNotes,
     canCancel: CANCELLABLE_ORDER_STATUSES.has(order.status),
     createdAt: order.createdAt,

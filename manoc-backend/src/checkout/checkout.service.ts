@@ -18,6 +18,10 @@ import {
   ProductionStatus,
 } from '../common/enums/domain.enums';
 import { CustomizationValidationService } from '../customization/customization-validation.service';
+import {
+  DeliveryLocationsService,
+  type AuthoritativeDeliveryResolution,
+} from '../delivery-locations/delivery-locations.service';
 import { PrismaService } from '../database/prisma.service';
 import { PaymentsService } from '../payments/payments.service';
 import { PricingEngineService } from '../pricing/pricing-engine.service';
@@ -48,6 +52,10 @@ export interface DeliveryAddressSnapshot {
   state: string;
   postalCode: string;
   country: string;
+  latitude: number | null;
+  longitude: number | null;
+  placeId: string | null;
+  formattedAddress: string | null;
 }
 
 @Injectable()
@@ -59,11 +67,18 @@ export class CheckoutService {
     private readonly paymentsService: PaymentsService,
     private readonly settingsService: SettingsService,
     private readonly auditLogs: AuditLogsService,
+    private readonly deliveryLocationsService: DeliveryLocationsService,
   ) {}
 
   private async resolveAddress(
     userId: string,
-    dto: { addressId?: string; address?: CheckoutAddressDto },
+    dto: {
+      addressId?: string;
+      address?: CheckoutAddressDto;
+      latitude?: number;
+      longitude?: number;
+      placeId?: string;
+    },
   ): Promise<DeliveryAddressSnapshot> {
     if (dto.addressId) {
       const saved = await this.prisma.address.findFirst({
@@ -87,6 +102,10 @@ export class CheckoutService {
         state: saved.state,
         postalCode: saved.postalCode,
         country: saved.country,
+        latitude: dto.latitude ?? dto.address?.latitude ?? saved.latitude ?? null,
+        longitude: dto.longitude ?? dto.address?.longitude ?? saved.longitude ?? null,
+        placeId: dto.placeId ?? dto.address?.placeId ?? saved.placeId ?? null,
+        formattedAddress: dto.address?.formattedAddress ?? saved.formattedAddress ?? null,
       };
     }
 
@@ -105,10 +124,38 @@ export class CheckoutService {
       state: dto.address.state.trim(),
       postalCode: dto.address.postalCode.trim(),
       country: dto.address.country?.trim() || 'India',
+      latitude: dto.latitude ?? dto.address.latitude ?? null,
+      longitude: dto.longitude ?? dto.address.longitude ?? null,
+      placeId: dto.placeId ?? dto.address.placeId?.trim() ?? null,
+      formattedAddress: dto.address.formattedAddress?.trim() ?? null,
     };
   }
 
-  private async prepareCartSnapshot(userId: string) {
+  private async resolveAuthoritativeDelivery(
+    addressSnapshot: DeliveryAddressSnapshot,
+  ): Promise<AuthoritativeDeliveryResolution> {
+    if (
+      typeof addressSnapshot.latitude !== 'number' ||
+      typeof addressSnapshot.longitude !== 'number' ||
+      !Number.isFinite(addressSnapshot.latitude) ||
+      !Number.isFinite(addressSnapshot.longitude)
+    ) {
+      throw new BadRequestException(
+        'Please search and pin your delivery location on the map to verify serviceability and delivery charges.',
+      );
+    }
+
+    const resolved = await this.deliveryLocationsService.resolveByCoordinates(
+      addressSnapshot.latitude,
+      addressSnapshot.longitude,
+    );
+    if (!resolved) {
+      throw new BadRequestException("Sorry, we currently don't deliver to this location.");
+    }
+    return resolved;
+  }
+
+  private async prepareCartSnapshot(userId: string, shippingChargeOverride?: number) {
     const cart = await this.prisma.cart.findUnique({
       where: { userId },
       include: {
@@ -218,7 +265,12 @@ export class CheckoutService {
 
     const freeThreshold = publicSettings.shipping.freeShippingThreshold;
     const defaultCharge = publicSettings.shipping.defaultShippingCharge;
-    const shippingCharge = subtotal >= freeThreshold ? 0 : defaultCharge;
+    const shippingCharge =
+      shippingChargeOverride !== undefined
+        ? roundMoney(shippingChargeOverride)
+        : subtotal >= freeThreshold
+          ? 0
+          : defaultCharge;
     const tax = 0;
     const total = roundMoney(subtotal + tax + shippingCharge);
 
@@ -238,16 +290,24 @@ export class CheckoutService {
 
   async validateCheckout(userId: string, dto: ValidateCheckoutDto) {
     const paymentMethod = dto.paymentMethod ?? PaymentMethod.COD;
-    const [addressSnapshot, summary] = await Promise.all([
-      this.resolveAddress(userId, dto),
-      this.prepareCartSnapshot(userId),
-    ]);
+    const addressSnapshot = await this.resolveAddress(userId, dto);
+    const deliveryResolution = await this.resolveAuthoritativeDelivery(addressSnapshot);
+    const summary = await this.prepareCartSnapshot(userId, deliveryResolution.totalDeliveryCharge);
 
     await this.paymentsService.validateMethodEligibility(
       paymentMethod,
       summary.total,
       summary.currency,
     );
+
+    const enrichedAddress: DeliveryAddressSnapshot & {
+      deliveryLocationId: string;
+      deliveryLocationName: string;
+    } = {
+      ...addressSnapshot,
+      deliveryLocationId: deliveryResolution.deliveryLocationId,
+      deliveryLocationName: deliveryResolution.deliveryLocationName,
+    };
 
     return {
       valid: true,
@@ -260,7 +320,14 @@ export class CheckoutService {
       total: summary.total,
       codEligible: summary.codEnabled && summary.total <= summary.codMaxOrderValue,
       codMaxOrderValue: summary.codMaxOrderValue,
-      addressSnapshot,
+      addressSnapshot: enrichedAddress,
+      deliveryArea: {
+        id: deliveryResolution.deliveryLocationId,
+        name: deliveryResolution.deliveryLocationName,
+        defaultDeliveryCharge: deliveryResolution.defaultDeliveryCharge,
+        breakdown: deliveryResolution.breakdown,
+        totalDeliveryCharge: deliveryResolution.totalDeliveryCharge,
+      },
       items: summary.preparedItems.map(({ cartItem, pricing }) => ({
         cartItemId: cartItem.id,
         productId: cartItem.productId,
@@ -285,12 +352,27 @@ export class CheckoutService {
     const paymentMethod = dto.paymentMethod ?? PaymentMethod.COD;
 
     const addressSnapshot = await this.resolveAddress(userId, dto);
+    const deliveryResolution = await this.resolveAuthoritativeDelivery(addressSnapshot);
+    const deliveryChargesSnapshot = {
+      deliveryLocationId: deliveryResolution.deliveryLocationId,
+      deliveryLocationName: deliveryResolution.deliveryLocationName,
+      defaultDeliveryCharge: deliveryResolution.defaultDeliveryCharge,
+      breakdown: deliveryResolution.breakdown,
+      totalDeliveryCharge: deliveryResolution.totalDeliveryCharge,
+    };
+    const enrichedAddressSnapshot = {
+      ...addressSnapshot,
+      deliveryLocationId: deliveryResolution.deliveryLocationId,
+      deliveryLocationName: deliveryResolution.deliveryLocationName,
+    };
+
     const requestHash = createHash('sha256')
       .update(
         JSON.stringify({
           userId,
           paymentMethod,
-          addressSnapshot,
+          addressSnapshot: enrichedAddressSnapshot,
+          deliveryChargesSnapshot,
           customerNotes: dto.customerNotes?.trim() ?? '',
         }),
       )
@@ -314,7 +396,7 @@ export class CheckoutService {
       };
     }
 
-    const summary = await this.prepareCartSnapshot(userId);
+    const summary = await this.prepareCartSnapshot(userId, deliveryResolution.totalDeliveryCharge);
     const orderNumber = generateOrderNumber();
 
     const paymentInit = await this.paymentsService.initializeOrderPayment(paymentMethod, {
@@ -363,7 +445,12 @@ export class CheckoutService {
             total: summary.total,
             currency: summary.currency,
             paymentMethod: paymentInit.method,
-            deliveryAddressSnapshot: addressSnapshot as unknown as Prisma.InputJsonValue,
+            deliveryAddressSnapshot: enrichedAddressSnapshot as unknown as Prisma.InputJsonValue,
+            deliveryLocationId: deliveryResolution.deliveryLocationId,
+            deliveryLocationNameSnapshot: deliveryResolution.deliveryLocationName,
+            deliveryLatitude: deliveryResolution.latitude,
+            deliveryLongitude: deliveryResolution.longitude,
+            deliveryChargesSnapshot: deliveryChargesSnapshot as unknown as Prisma.InputJsonValue,
             customerNotes: dto.customerNotes?.trim() ?? null,
             idempotencyKey: cleanKey,
             items: {
@@ -501,6 +588,11 @@ export class CheckoutService {
           shippingCharge: Number(order.shippingCharge),
           total: Number(order.total),
           deliveryAddressSnapshot: order.deliveryAddressSnapshot,
+          deliveryLocationId: order.deliveryLocationId,
+          deliveryLocationNameSnapshot: order.deliveryLocationNameSnapshot,
+          deliveryLatitude: order.deliveryLatitude,
+          deliveryLongitude: order.deliveryLongitude,
+          deliveryChargesSnapshot: order.deliveryChargesSnapshot,
           createdAt: order.createdAt,
           items: order.items.map((oi) => ({
             id: oi.id,
