@@ -2349,6 +2349,7 @@ function CustomStudio({
 type DesignProduct = {
   productId?: string;
   slug?: string;
+  label?: string;
   type: 'T-shirt' | 'Mug' | 'Mouse Pad';
   material: string;
   price: number;
@@ -2406,6 +2407,7 @@ function buildReadyDesigns(designsList: ApiDesign[], productList: Product[]): Re
       return {
         productId: cp.id,
         slug: cp.slug,
+        label: cp.name,
         type,
         material:
           fullProduct?.materials?.[0]?.name ??
@@ -2848,7 +2850,7 @@ function DesignPurchase({
     : product.placements;
 
   return <section className="mx-auto max-w-[1440px] px-5 py-8 md:px-10 lg:px-16"><nav aria-label="Breadcrumb" className="mb-7 flex flex-wrap items-center gap-3 text-sm text-stone-600"><button onClick={browse} className="min-h-11 underline">Explore Designs</button><span>/</span><span>{design.name}</span></nav><div className="grid items-start gap-9 lg:grid-cols-[1.15fr_1fr] lg:gap-14"><div className="min-w-0 lg:sticky lg:top-5"><DesignViewer design={design} product={product} colour={colour.hex} angle={angle} setAngle={setAngle} placementsOverride={activePlacements} /><div className="mt-5 flex gap-4 border border-stone-200 p-4"><Photo src={design.artwork} alt={`${design.name} original artwork`} className="h-24 w-20 shrink-0 object-contain" /><div><p className="text-xs tracking-widest text-stone-600">THE ORIGINAL ARTWORK</p><p className="mt-2 text-lg font-medium">{design.name}</p><p className="mt-2 text-xs leading-6 text-stone-600">Curated MANOC placement. Select your piece, compatible print zone, and print size.</p></div></div></div><div className="min-w-0"><p className="mb-4 text-xs tracking-widest text-stone-600">MANOC ORIGINALS / {design.category.toUpperCase()}</p><h1 className="text-4xl font-medium tracking-tight md:text-5xl">{design.name}<span className="mt-2 block font-serif italic font-normal">For your everyday.</span></h1><div className="my-6 flex flex-wrap items-center justify-between gap-3"><p className="text-2xl">{money(displayedUnitPrice)}<span className="ml-2 text-sm text-stone-600">per piece</span></p><span className="border border-stone-300 px-3 py-2 text-xs">DESIGN &amp; PRINT INCLUDED</span></div><p className="mb-7 text-sm leading-7 text-stone-600">{design.story}</p>
-      <div className="space-y-6"><fieldset><legend className="mb-3 text-sm font-medium">Choose your piece</legend><div className="flex flex-wrap gap-2">{design.products.map((p, i) => <button key={`${p.productId ?? p.type}-${i}`} aria-pressed={productIndex === i} onClick={() => { setProductIndex(i); setColourIndex(0); setSize(pickAvailableSize(p.sizes, (s) => (p.colours[0]?.stock[s] ?? 10) > 0)); setQuantity(1); setAdded(false); setPricing(null); }} className={`min-h-11 border px-4 text-sm focus-visible:ring-2 ${productIndex === i ? 'border-stone-800 bg-stone-800 text-white' : 'border-stone-300'}`}>{p.type}</button>)}</div><p className="mt-3 text-sm text-stone-600">{product.material}</p></fieldset>
+      <div className="space-y-6"><fieldset><legend className="mb-3 text-sm font-medium">Choose your piece</legend><div className="flex flex-wrap gap-2">{design.products.map((p, i) => <button key={`${p.productId ?? p.type}-${i}`} aria-pressed={productIndex === i} onClick={() => { setProductIndex(i); setColourIndex(0); setSize(pickAvailableSize(p.sizes, (s) => (p.colours[0]?.stock[s] ?? 10) > 0)); setQuantity(1); setAdded(false); setPricing(null); }} className={`min-h-11 border px-4 text-sm focus-visible:ring-2 ${productIndex === i ? 'border-stone-800 bg-stone-800 text-white' : 'border-stone-300'}`}>{p.label || p.type}</button>)}</div><p className="mt-3 text-sm text-stone-600">{product.material}</p></fieldset>
       <fieldset><legend className="mb-3 text-sm">Colour — <strong className="font-medium">{colour.name}</strong></legend><div className="flex flex-wrap gap-2">{effectiveColors.map((c, i) => <button key={c.name} aria-pressed={colourIndex === i} onClick={() => { setColourIndex(i); setQuantity(1); setAdded(false); if (liveProduct) { const nextSizes = liveProduct.sizes; if (!chosenSize || !findMatchingVariant(liveProduct, c.name, liveProduct.materials[0]?.name ?? 'Standard finish', chosenSize)?.availableStock) { setSize(pickAvailableSize(nextSizes, (s) => (findMatchingVariant(liveProduct, c.name, liveProduct.materials[0]?.name ?? 'Standard finish', s)?.availableStock ?? 0) > 0)); } } }} className={`flex min-h-11 items-center gap-2 border px-3 text-sm focus-visible:ring-2 ${colourIndex === i ? 'border-stone-800 ring-1 ring-stone-800' : 'border-stone-300'}`}><span className="h-4 w-4 rounded-full border border-black/20" style={{ background: c.hex }} />{c.name}</button>)}</div></fieldset>
       <fieldset><legend className="mb-3 text-sm">Size</legend><div className="flex flex-wrap gap-2">{effectiveSizes.map(s => {
         const sizeVariant = liveProduct ? findMatchingVariant(liveProduct, colour.name, liveProduct.materials[0]?.name ?? 'Standard finish', s) : undefined;
@@ -2889,7 +2891,7 @@ function DesignPurchase({
       )}
       <div aria-live="polite" className="bg-[#eeede6] p-4 text-sm leading-7">
         <p className="font-medium">Your selected piece</p>
-        <p>{design.name} / {product.type} · {colour.name} · {chosenSize || 'Size not selected'} · {activeZoneLabel} ({activeSizeLabel})</p>
+        <p>{design.name} / {product.label || product.type} · {colour.name} · {chosenSize || 'Size not selected'} · {activeZoneLabel} ({activeSizeLabel})</p>
         <div className="mt-2 flex flex-wrap justify-between gap-2 border-t border-stone-300 pt-2"><span>{quantity} × {money(displayedUnitPrice)} · print included</span><strong className="font-medium">{money(displayedTotal)}</strong></div>
         <p className="mt-1 text-stone-600">Shipping calculated at checkout.</p>
       </div>

@@ -138,7 +138,7 @@ function Toggle({
         className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${checked ? "bg-primary" : "bg-slate-300"}`}
       >
         <span
-          className={`absolute top-0.5 size-4 rounded-full bg-white shadow-sm transition-transform ${checked ? "translate-x-4" : "translate-x-0.5"}`}
+          className={`pointer-events-none absolute left-0.5 top-0.5 size-4 rounded-full bg-white shadow-sm transition-transform ${checked ? "translate-x-4" : "translate-x-0"}`}
         />
       </button>
     </div>
@@ -1448,20 +1448,22 @@ export function DesignLibraryPage() {
     setCompatProducts([]);
     setCompatZones([]);
     setCompatSizes([]);
+    setError("");
     setFormOpen(true);
   }
 
   function openEdit(d: AdminDesignRow) {
     setEditingId(d.id);
-    setName(d.name);
-    setCategory(d.category);
+    setName(d.name ?? "");
+    setCategory(d.category ?? "Abstract");
     setDescription(d.description ?? "");
-    setStatus(d.status);
-    setFileAssetId(d.fileAsset.id);
-    setFilePreviewUrl(resolveMediaUrl(d.fileAsset.publicUrl));
-    setCompatProducts(d.compatibleProducts.map((cp) => cp.product.id));
-    setCompatZones(d.compatibleZones.map((cz) => cz.printZone.id));
-    setCompatSizes(d.compatibleSizes.map((cs) => cs.printSize.id));
+    setStatus(d.status ?? "ACTIVE");
+    setFileAssetId(d.fileAsset?.id ?? "");
+    setFilePreviewUrl(resolveMediaUrl(d.fileAsset?.publicUrl ?? null));
+    setCompatProducts((d.compatibleProducts ?? []).map((cp) => cp.product.id));
+    setCompatZones((d.compatibleZones ?? []).map((cz) => cz.printZone.id));
+    setCompatSizes((d.compatibleSizes ?? []).map((cs) => cs.printSize.id));
+    setError("");
     setFormOpen(true);
   }
 
@@ -1549,19 +1551,35 @@ export function DesignLibraryPage() {
       )}
 
       {formOpen && (
-        <div className="mb-6 rounded-lg border border-primary/30 bg-white shadow-card">
-          <div className="flex items-center justify-between border-b border-border px-5 py-4">
-            <div>
-              <h2 className="text-sm font-semibold">{editingId ? "Edit design" : "Upload design"}</h2>
-              <p className="mt-1 text-xs text-muted">
-                Add production-ready artwork and compatibility rules.
-              </p>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-[1px]"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !saving) setFormOpen(false);
+          }}
+        >
+          <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-lg border border-border bg-white shadow-popover">
+            <div className="flex items-center justify-between border-b border-border px-5 py-4">
+              <div>
+                <h2 className="text-sm font-semibold">{editingId ? `Edit design — ${name || "Design"}` : "Upload design"}</h2>
+                <p className="mt-1 text-xs text-muted">
+                  Update artwork, metadata, status, and product/zone/size compatibility rules.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close design editor"
+                onClick={() => setFormOpen(false)}
+                className="text-slate-400 hover:text-slate-700"
+              >
+                {icons.close}
+              </button>
             </div>
-            <button onClick={() => setFormOpen(false)} className="text-slate-400 hover:text-slate-700">
-              {icons.close}
-            </button>
-          </div>
-          <div className="grid gap-6 p-5 lg:grid-cols-[1fr_280px]">
+            {error && (
+              <div className="mx-5 mt-4 rounded-md border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-danger">
+                {error}
+              </div>
+            )}
+            <div className="grid gap-6 overflow-y-auto p-5 lg:grid-cols-[1fr_280px]">
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Design name" required>
                 <input
@@ -1699,23 +1717,33 @@ export function DesignLibraryPage() {
               </Field>
             </div>
           </div>
-          <div className="flex justify-end gap-2 border-t border-border px-5 py-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-slate-50 px-5 py-4">
             <button
               type="button"
-              disabled={saving}
-              onClick={() => void saveDesign("DRAFT")}
-              className="rounded-md border border-border px-4 py-2 text-xs font-semibold text-slate-600"
+              onClick={() => setFormOpen(false)}
+              className="rounded-md border border-border bg-white px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
             >
-              Save draft
+              Cancel
             </button>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => void saveDesign("ACTIVE")}
-              className="rounded-md bg-primary px-4 py-2 text-xs font-semibold text-white"
-            >
-              {saving ? "Saving…" : "Publish design"}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void saveDesign("DRAFT")}
+                className="rounded-md border border-border bg-white px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Save draft
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void saveDesign(editingId ? status : "ACTIVE")}
+                className="rounded-md bg-primary px-4 py-2 text-xs font-semibold text-white hover:bg-primary-hover disabled:opacity-50"
+              >
+                {saving ? "Saving…" : editingId ? "Save changes" : "Publish design"}
+              </button>
+            </div>
+          </div>
           </div>
         </div>
       )}
@@ -1810,6 +1838,7 @@ export function DesignLibraryPage() {
                 </div>
                 <div className="mt-3 flex gap-2">
                   <button
+                    type="button"
                     onClick={() => openEdit(design)}
                     className="flex-1 rounded-md border border-border py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
                   >
@@ -1851,8 +1880,9 @@ export function DesignLibraryPage() {
                   <td className="px-4 py-3 text-xs">{design.status}</td>
                   <td className="px-4 py-3">
                     <button
+                      type="button"
                       onClick={() => openEdit(design)}
-                      className="text-xs font-semibold text-primary"
+                      className="text-xs font-semibold text-primary hover:underline"
                     >
                       Edit
                     </button>

@@ -1113,11 +1113,14 @@ function Toggle({
         <div className="mt-1 text-[10px] text-muted">{text}</div>
       </div>
       <button
+        type="button"
+        role="switch"
+        aria-checked={on}
         onClick={() => setOn(!on)}
-        className={`relative h-5 w-9 rounded-full ${on ? "bg-primary" : "bg-slate-300"}`}
+        className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${on ? "bg-primary" : "bg-slate-300"}`}
       >
         <span
-          className={`absolute top-0.5 size-4 rounded-full bg-white transition-transform ${on ? "translate-x-4" : "translate-x-0.5"}`}
+          className={`pointer-events-none absolute left-0.5 top-0.5 size-4 rounded-full bg-white shadow-sm transition-transform ${on ? "translate-x-4" : "translate-x-0"}`}
         />
       </button>
     </div>
