@@ -897,7 +897,6 @@ function CustomStudio({
   const config =
     liveConfig ??
     (product ? printSetup[product.category] ?? printSetup['T-shirts'] : printSetup['T-shirts']);
-  const [step, setStep] = useState(0);
   const [colour, setColour] = useState(0);
   const [material, setMaterial] = useState(0);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
@@ -905,6 +904,7 @@ function CustomStudio({
   const [side, setSide] = useState(() => config.zones[0]?.side ?? 'Front');
   const [previewAngle, setPreviewAngle] = useState(0);
   const studioDrag = useRef<{ x: number; angle: number } | null>(null);
+  const [dragActive, setDragActive] = useState(false);
   const [artworks, setArtworks] = useState<Artwork[]>([]);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
@@ -915,6 +915,7 @@ function CustomStudio({
     rights: false,
   });
   const [saved, setSaved] = useState('');
+
   useEffect(() => {
     if (defaultContact?.name || defaultContact?.email) {
       setContact((prev) => ({
@@ -924,13 +925,40 @@ function CustomStudio({
       }));
     }
   }, [defaultContact?.name, defaultContact?.email]);
-  const heading = useRef<HTMLHeadingElement>(null);
+
+  const viewAngleForSide = (view: string) =>
+    view === 'Back' ? 180 : view === 'Left' ? 270 : view === 'Right' ? 90 : 0;
+
+  function buildDefaultQuantities(
+    targetProduct: Product,
+    cIdx: number,
+    mIdx: number,
+    existing?: Record<string, number>,
+  ): Record<string, number> {
+    const kept = Object.fromEntries(
+      Object.entries(existing ?? {}).filter(
+        ([s, q]) => q > 0 && variantStock(targetProduct, cIdx, mIdx, s) > 0,
+      ),
+    );
+    if (Object.keys(kept).length > 0) return kept;
+    const preferredSize =
+      ['M', 'One size', ...targetProduct.sizes].find(
+        (s) => targetProduct.sizes.includes(s) && variantStock(targetProduct, cIdx, mIdx, s) > 0,
+      ) ?? targetProduct.sizes[0];
+    return preferredSize ? { [preferredSize]: 1 } : {};
+  }
 
   useEffect(() => {
+    if (!product) return;
     if (config.zones.length && !config.zones.some((z) => z.side === side)) {
       setSide(config.zones[0].side);
+      if (product.category === 'T-shirts') setPreviewAngle(viewAngleForSide(config.zones[0].side));
     }
-  }, [config]);
+    setQuantities((prev) => {
+      const hasQty = Object.values(prev).some((q) => q > 0);
+      return hasQty ? prev : buildDefaultQuantities(product, colour, material);
+    });
+  }, [product?.id, config]);
 
   if (!product) {
     return (
@@ -941,35 +969,74 @@ function CustomStudio({
   }
 
   const total = Object.values(quantities).reduce((sum, q) => sum + q, 0);
-  const steps = ['Product', 'Quantities', 'Print zones', 'Print sizes', 'Artwork', 'Review'];
-  const field = 'mt-2 min-h-12 w-full border border-stone-300 bg-transparent px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-600';
-  const outline = 'inline-flex min-h-11 items-center justify-center gap-2 border border-stone-300 px-4 text-sm hover:bg-stone-100 focus-visible:ring-2 focus-visible:ring-stone-600';
-  function go(next: number) { setStep(next); setError(''); requestAnimationFrame(() => heading.current?.focus()); }
+  const field =
+    'mt-2 min-h-11 w-full border border-stone-300 bg-transparent px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-600';
+  const outline =
+    'inline-flex min-h-10 items-center justify-center gap-2 border border-stone-300 px-3.5 text-xs font-medium hover:bg-stone-100 focus-visible:ring-2 focus-visible:ring-stone-600';
+
   function selectProduct(id: string) {
     const next = available.find((p) => p.id === id);
     if (!next) return;
-    setProductId(id); setColour(0); setMaterial(0); setQuantities({}); setZones({}); setError(''); setSaved('');
-    // Artwork is intentionally retained so it can be reused after changing the canvas.
+    setProductId(id);
+    setColour(0);
+    setMaterial(0);
+    setQuantities(buildDefaultQuantities(next, 0, 0));
+    setZones({});
+    setPreviewAngle(0);
+    setError('');
+    setSaved('');
   }
-  function toggleZone(name: string) {
-    setZones(old => { const next = { ...old }; if (next[name]) delete next[name]; else next[name] = { size: '', art: '' }; return next; });
+
+  function focusZoneView(zoneName: string) {
+    const zoneCfg = config.zones.find((z) => z.name === zoneName);
+    if (!zoneCfg) return;
+    setSide(zoneCfg.side);
+    if (product.category === 'T-shirts') setPreviewAngle(viewAngleForSide(zoneCfg.side));
   }
-  function validate(index: number) {
-    if (index === 0 && !product.inStock) return 'This product is unavailable. Please choose another canvas.';
-    if (index === 1 && (!total || Object.entries(quantities).some(([s, q]) => q > 0 && !variantStock(product, colour, material, s)))) return 'Add at least one item in an available size.';
-    if (index === 2 && !Object.keys(zones).length) return 'Select at least one print zone.';
-    if (index === 3 && Object.values(zones).some(z => !z.size)) return 'Choose a fixed print size for every selected zone.';
-    if (index === 4 && (uploading || !artworks.length || artworks.length > config.maxDesigns || Object.values(zones).some(z => !artworks.some(a => a.id === z.art)))) return uploading ? 'Please wait for your artwork to finish loading.' : `Upload 1–${config.maxDesigns} designs and assign artwork to every print zone.`;
-    return '';
+
+  function toggleZone(name: string, preferredArtId?: string) {
+    const zoneCfg = config.zones.find((z) => z.name === name);
+    const defaultSize = zoneCfg?.sizes[0] ?? '';
+    const defaultArt = preferredArtId ?? artworks[0]?.id ?? '';
+    setZones((old) => {
+      const next = { ...old };
+      if (next[name]) {
+        delete next[name];
+      } else {
+        next[name] = { size: defaultSize, art: defaultArt };
+      }
+      return next;
+    });
+    focusZoneView(name);
   }
+
+  function assignArtworkToZone(zoneName: string, artId: string) {
+    const zoneCfg = config.zones.find((z) => z.name === zoneName);
+    const defaultSize = zoneCfg?.sizes[0] ?? '';
+    setZones((old) => ({
+      ...old,
+      [zoneName]: {
+        size: old[zoneName]?.size || defaultSize,
+        art: artId,
+      },
+    }));
+    focusZoneView(zoneName);
+    setError('');
+  }
+
   async function upload(files: FileList | null, replace?: string) {
     if (!files?.length) return;
     if (enquiryLimitReached) {
-      setError(`You have reached the maximum of ${MAX_ACTIVE_ENQUIRIES} active enquiries. Complete or resolve an existing enquiry before uploading new artwork.`);
+      setError(
+        `You have reached the maximum of ${MAX_ACTIVE_ENQUIRIES} active enquiries. Complete or resolve an existing enquiry before uploading new artwork.`,
+      );
       return;
     }
     const chosen = Array.from(files);
-    if (artworks.length + chosen.length - (replace ? 1 : 0) > config.maxDesigns) { setError(`This product supports up to ${config.maxDesigns} designs. Remove a design before adding another.`); return; }
+    if (artworks.length + chosen.length - (replace ? 1 : 0) > config.maxDesigns) {
+      setError(`This product supports up to ${config.maxDesigns} designs. Remove a design before adding another.`);
+      return;
+    }
     for (const file of chosen) {
       const errMsg = await validateCustomerUploadFile(file, 'CUSTOMER_ARTWORK');
       if (errMsg) {
@@ -977,25 +1044,107 @@ function CustomStudio({
         return;
       }
     }
-    setUploading(true); setError('');
+    setUploading(true);
+    setError('');
     try {
-      const loaded = await Promise.all(chosen.map(f => new Promise<Artwork>((resolve, reject) => {
-        const reader = new FileReader(); reader.onerror = () => reject(new Error('Could not read your file. Please try again.'));
-        reader.onload = () => resolve({ id: replace || crypto.randomUUID(), name: f.name, type: f.type, bytes: f.size, data: String(reader.result), file: f }); reader.readAsDataURL(f);
-      })));
-      setArtworks(old => replace ? old.map(a => a.id === replace ? loaded[0] : a) : [...old, ...loaded]);
-    } catch { setError('Could not read your artwork. Please try again.'); } finally { setUploading(false); }
+      const loaded = await Promise.all(
+        chosen.map(
+          (f) =>
+            new Promise<Artwork>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onerror = () => reject(new Error('Could not read your file. Please try again.'));
+              reader.onload = () =>
+                resolve({
+                  id: replace || crypto.randomUUID(),
+                  name: f.name,
+                  type: f.type,
+                  bytes: f.size,
+                  data: String(reader.result),
+                  file: f,
+                });
+              reader.readAsDataURL(f);
+            }),
+        ),
+      );
+      setArtworks((old) =>
+        replace ? old.map((a) => (a.id === replace ? loaded[0] : a)) : [...old, ...loaded],
+      );
+
+      // Immediately reflect uploaded artwork onto the live preview canvas.
+      const primaryLoaded = loaded[0];
+      if (!replace && primaryLoaded && config.zones.length > 0) {
+        setZones((old) => {
+          const entries = Object.entries(old);
+          if (entries.length === 0) {
+            const firstZone = config.zones[0];
+            focusZoneView(firstZone.name);
+            return {
+              [firstZone.name]: {
+                size: firstZone.sizes[0] ?? '',
+                art: primaryLoaded.id,
+              },
+            };
+          }
+          const updated = { ...old };
+          let changed = false;
+          for (const [zName, zVal] of entries) {
+            if (!zVal.art) {
+              updated[zName] = { ...zVal, art: primaryLoaded.id };
+              changed = true;
+            }
+          }
+          return changed ? updated : old;
+        });
+      }
+    } catch {
+      setError('Could not read your artwork. Please try again.');
+    } finally {
+      setUploading(false);
+    }
   }
+
+  function validateBrief(): string {
+    if (!product.inStock) return 'This product is unavailable. Please choose another canvas.';
+    if (!artworks.length || artworks.length > config.maxDesigns) {
+      return `Upload 1–${config.maxDesigns} artwork file(s) before submitting.`;
+    }
+    const zoneEntries = Object.entries(zones);
+    if (!zoneEntries.length) return 'Select at least one print zone to place your artwork.';
+    if (zoneEntries.some(([, z]) => !z.size)) return 'Choose a print size for every selected zone.';
+    if (zoneEntries.some(([, z]) => !artworks.some((a) => a.id === z.art))) {
+      return 'Assign an uploaded artwork to every selected print zone.';
+    }
+    if (
+      !total ||
+      Object.entries(quantities).some(([s, q]) => q > 0 && !variantStock(product, colour, material, s))
+    ) {
+      return 'Add a quantity of at least 1 in an available size.';
+    }
+    if (!contact.name.trim() || !contact.email.trim()) {
+      return 'Enter your name and email address for quotation updates.';
+    }
+    if (!contact.rights) {
+      return 'Please confirm you own or have permission to reproduce this artwork.';
+    }
+    return '';
+  }
+
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    for (let i = 0; i < 5; i++) { const message = validate(i); if (message) { go(i); setError(message); return; } }
-    if (!contact.name.trim() || !contact.email.trim() || !contact.rights) { setError('Enter your name and email, and confirm your artwork rights.'); return; }
+    if (uploading) return;
+    const briefErr = validateBrief();
+    if (briefErr) {
+      setError(briefErr);
+      return;
+    }
     if (!isAuthenticated) {
       setError('Please sign in to upload private artwork and submit a custom enquiry.');
       return;
     }
     if (enquiryLimitReached) {
-      setError(`You have reached the maximum of ${MAX_ACTIVE_ENQUIRIES} active enquiries. Complete, cancel, or wait for resolution on an existing enquiry before submitting another.`);
+      setError(
+        `You have reached the maximum of ${MAX_ACTIVE_ENQUIRIES} active enquiries. Complete, cancel, or wait for resolution on an existing enquiry before submitting another.`,
+      );
       return;
     }
 
@@ -1055,7 +1204,11 @@ function CustomStudio({
         items: itemPayloads,
       });
 
-      setSaved(''); setStep(0); setQuantities({}); setZones({}); setArtworks([]); setError('');
+      setSaved('');
+      setQuantities(buildDefaultQuantities(product, colour, material));
+      setZones({});
+      setArtworks([]);
+      setError('');
       onServerSubmitted(created);
     } catch (err) {
       if (err instanceof ApiError) {
@@ -1064,16 +1217,29 @@ function CustomStudio({
         setError(err.message);
       } else {
         const reference = uid('ENQ');
-        const record: CustomEnquiry = { reference, createdAt: new Date().toISOString(), status: 'Submitted', product: product.name, image: productPhoto(product, 500), colour: product.colorNames[colour], material: product.materials[material].name, quantities, total, zones, artwork: artworks, contact, messages: [] };
+        const record: CustomEnquiry = {
+          reference,
+          createdAt: new Date().toISOString(),
+          status: 'Submitted',
+          product: product.name,
+          image: productPhoto(product, 500),
+          colour: product.colorNames[colour],
+          material: product.materials[material].name,
+          quantities,
+          total,
+          zones,
+          artwork: artworks,
+          contact,
+          messages: [],
+        };
         await onSubmit(record);
       }
     } finally {
       setUploading(false);
     }
   }
-  const previewArtwork = (zone: string) => artworks.find(a => a.id === zones[zone]?.art);
-  const viewAngleForSide = (view: string) =>
-    view === 'Back' ? 180 : view === 'Left' ? 270 : view === 'Right' ? 90 : 0;
+
+  const previewArtwork = (zone: string) => artworks.find((a) => a.id === zones[zone]?.art);
   const studioPlacements = Object.keys(zones).flatMap((zoneName) => {
     const art = previewArtwork(zoneName);
     if (!art?.type.startsWith('image/') || !art.data) return [];
@@ -1094,187 +1260,868 @@ function CustomStudio({
         : 'large';
     return [{ side: mappedSide, position, artworkUrl: art.data }];
   });
+  const activeSvgArt = (() => {
+    const sideZones = config.zones.filter((z) => z.side === side);
+    for (const z of [...sideZones, ...config.zones]) {
+      const art = previewArtwork(z.name);
+      if (art?.type.startsWith('image/') && art.data) return art.data;
+    }
+    return '';
+  })();
   const normalPreviewAngle = ((previewAngle % 360) + 360) % 360;
-  return <section className="mx-auto max-w-[1440px] px-5 py-12 md:px-10 lg:px-16">
-    <p className="mb-4 text-xs tracking-[0.18em] text-stone-600">THE MANOC CUSTOM STUDIO</p><div className="flex flex-wrap items-end justify-between gap-5"><div><h1 className="text-4xl font-medium tracking-tight md:text-5xl">Your idea. <span className="font-serif italic font-normal">Made personal.</span></h1><p className="mt-4 max-w-2xl text-sm leading-7 text-stone-600">From a single piece to your whole crew. Build your print brief, one clear step at a time.</p></div><div className="flex flex-wrap items-center gap-2">{isAuthenticated && <span className={`border px-3 py-2 text-xs ${enquiryLimitReached ? 'border-amber-600 bg-amber-50 text-amber-900 font-medium' : 'border-stone-300 text-stone-700'}`}>ACTIVE ENQUIRIES: {activeEnquiryCount} / {MAX_ACTIVE_ENQUIRIES}</span>}<span className="border border-stone-300 px-3 py-2 text-xs">ENQUIRY ONLY · NO PAYMENT</span></div></div>
-    {enquiryLimitReached && (
-      <div role="alert" className="my-6 flex flex-wrap items-center justify-between gap-4 border border-amber-400 bg-amber-50 p-5 text-sm text-amber-950">
+  const activeZonesCount = Object.keys(zones).length;
+
+  return (
+    <section className="mx-auto max-w-[1440px] px-5 py-10 md:px-10 lg:px-16">
+      <div className="mb-8 flex flex-wrap items-end justify-between gap-5 border-b border-stone-200 pb-6">
         <div>
-          <p className="font-medium">Active enquiry limit reached ({activeEnquiryCount}/{MAX_ACTIVE_ENQUIRIES})</p>
-          <p className="mt-1 text-xs leading-6 text-amber-900">Customization and new artwork uploads are blocked until at least one of your active enquiries is completed, rejected, or cancelled.</p>
+          <p className="mb-3 text-xs tracking-[0.18em] text-stone-600">THE MANOC CUSTOM STUDIO</p>
+          <h1 className="text-4xl font-medium tracking-tight md:text-5xl">
+            Place your design. <span className="font-serif italic font-normal">Make it yours.</span>
+          </h1>
+          <p className="mt-3 max-w-2xl text-sm leading-7 text-stone-600">
+            Drop your artwork directly onto any product, preview colours and placements live, and send your print brief in one place.
+          </p>
         </div>
-        {onViewEnquiries && (
-          <button type="button" onClick={onViewEnquiries} className="min-h-10 bg-stone-900 px-4 text-xs font-medium text-white">
-            View My Enquiries
-          </button>
-        )}
-      </div>
-    )}
-    <nav aria-label="Customisation progress" className="my-9 grid grid-cols-3 gap-2 border-y border-stone-200 py-4 md:grid-cols-6">{steps.map((label, index) => <button key={label} onClick={() => { if (index <= step) go(index); else { for (let i = 0; i < index; i++) { const message = validate(i); if (message) { go(i); setError(message); return; } } go(index); } }} aria-current={step === index ? 'step' : undefined} className={`flex min-h-12 items-center gap-2 px-2 text-left text-sm focus-visible:ring-2 ${step === index ? 'bg-[#292d26] text-white' : 'text-stone-600 hover:bg-stone-200'}`}><span className="text-xs">{String(index + 1).padStart(2, '0')}</span>{label}</button>)}</nav>
-    <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-14">
-      <aside className="min-w-0 lg:sticky lg:top-6">
-        <div className="bg-[#e8e5dd] p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 py-2">
-              <span className="text-xs tracking-widest">YOUR CANVAS</span>
-              {product.category === 'T-shirts' && (
-                <span className="border border-stone-400 px-2 py-0.5 text-[11px]">{Math.round(normalPreviewAngle)}°</span>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {Array.from(new Set(config.zones.map(z => z.side))).map(view => (
-                <button
-                  key={view}
-                  type="button"
-                  aria-pressed={side === view}
-                  onClick={() => {
-                    setSide(view);
-                    if (product.category === 'T-shirts') setPreviewAngle(viewAngleForSide(view));
-                  }}
-                  className={`min-h-10 px-3 text-xs font-medium transition-colors focus-visible:ring-2 ${side === view ? 'bg-[#faf9f6] text-stone-900 shadow-xs' : 'text-stone-700 hover:bg-stone-300/70'}`}
-                >
-                  {view} view
-                </button>
-              ))}
-            </div>
-          </div>
-          {product.category === 'T-shirts' ? (
-            <div
-              role="slider"
-              tabIndex={0}
-              aria-label={`Rotate ${product.name} 3D studio preview`}
-              aria-valuemin={0}
-              aria-valuemax={359}
-              aria-valuenow={Math.round(normalPreviewAngle) % 360}
-              className="relative mx-auto aspect-[1/1.02] w-full cursor-grab touch-pan-y select-none outline-none active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-stone-600"
-              onPointerDown={e => { if (e.pointerType === 'mouse' && e.button !== 0) return; studioDrag.current = { x: e.clientX, angle: previewAngle }; e.currentTarget.setPointerCapture(e.pointerId); }}
-              onPointerMove={e => { if (studioDrag.current) setPreviewAngle(studioDrag.current.angle + (e.clientX - studioDrag.current.x) * 0.65); }}
-              onPointerUp={() => { studioDrag.current = null; }}
-              onPointerCancel={() => { studioDrag.current = null; }}
-              onKeyDown={e => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) { e.preventDefault(); setPreviewAngle(e.key === 'Home' ? 0 : e.key === 'End' ? 180 : previewAngle + (e.key === 'ArrowRight' ? 15 : -15)); } }}
+        <div className="flex flex-wrap items-center gap-2">
+          {isAuthenticated && (
+            <span
+              className={`border px-3 py-2 text-xs ${
+                enquiryLimitReached
+                  ? 'border-amber-600 bg-amber-50 font-medium text-amber-900'
+                  : 'border-stone-300 text-stone-700'
+              }`}
             >
-              <Suspense fallback={null}>
-                <ThreeShirtViewer
-                  colour={product.colors[colour] || '#242522'}
-                  angle={previewAngle}
-                  placements={studioPlacements}
-                />
-              </Suspense>
-            </div>
-          ) : (
-            <div className="relative mx-auto aspect-[1.2] w-full max-w-md py-4">
-              <svg viewBox="0 0 320 240" role="img" aria-label={`${product.name}, ${side.toLowerCase()} preview`} className="h-full w-full drop-shadow-sm">
-                <defs>
-                  <linearGradient id="studio-mug-shade" x1="0" y1="0" x2="1" y2="0">
-                    <stop offset="0%" stopColor="#000000" stopOpacity="0.14" />
-                    <stop offset="32%" stopColor="#ffffff" stopOpacity="0.14" />
-                    <stop offset="100%" stopColor="#000000" stopOpacity="0.22" />
-                  </linearGradient>
-                </defs>
-                {product.category === 'Mugs' ? (
-                  <>
-                    <ellipse cx="145" cy="202" rx="68" ry="10" fill="#00000018" />
-                    <path d="M210 74h22c18 0 28 12 28 42s-10 44-28 44h-22" stroke={product.colors[colour]} strokeWidth="18" strokeLinecap="round" fill="none" />
-                    <path d="M210 74h22c18 0 28 12 28 42s-10 44-28 44h-22" stroke="#00000018" strokeWidth="18" strokeLinecap="round" fill="none" />
-                    <rect x="77" y="48" width="136" height="148" rx="16" fill={product.colors[colour]} />
-                    <rect x="77" y="48" width="136" height="148" rx="16" fill="url(#studio-mug-shade)" stroke="#777066" strokeWidth="1" />
-                    <ellipse cx="145" cy="52" rx="68" ry="11" fill={product.colors[colour]} stroke="#777066" strokeWidth="1" />
-                    <ellipse cx="145" cy="52" rx="58" ry="7" fill="#00000028" />
-                  </>
-                ) : product.category === 'Pants' ? (
-                  <>
-                    <ellipse cx="160" cy="222" rx="64" ry="8" fill="#00000014" />
-                    <path d="M108 24h104l14 188h-44l-22-116-22 116H94Z" fill={product.colors[colour]} stroke="#777066" strokeWidth="1.2" strokeLinejoin="round" />
-                    <path d="M108 42h104" stroke="#00000022" strokeWidth="1.5" />
-                  </>
-                ) : (
-                  <>
-                    <rect x="34" y="42" width="252" height="162" rx="14" fill="#00000016" transform="translate(0, 6)" />
-                    <rect x="34" y="40" width="252" height="162" rx="14" fill={product.colors[colour]} stroke="#777066" strokeWidth="1.2" />
-                    <rect x="42" y="48" width="236" height="146" rx="10" fill="none" stroke="#ffffff26" strokeWidth="1" strokeDasharray="3 3" />
-                  </>
-                )}
-              </svg>
-            </div>
+              ACTIVE ENQUIRIES: {activeEnquiryCount} / {MAX_ACTIVE_ENQUIRIES}
+            </span>
           )}
-          <div className="mt-2 border-t border-stone-300/80 pt-3">
-            <div className="mb-2 flex items-center justify-between text-[11px] text-stone-600">
-              <span>{product.category === 'T-shirts' ? 'Drag to rotate · Select print zones' : 'Select print zones'}</span>
-              <span>{Object.keys(zones).length} selected</span>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {config.zones.map(zone => {
-                const selected = Boolean(zones[zone.name]);
-                const art = previewArtwork(zone.name);
-                return (
+          <span className="border border-stone-300 px-3 py-2 text-xs">ENQUIRY ONLY · NO PAYMENT</span>
+        </div>
+      </div>
+
+      {enquiryLimitReached && (
+        <div
+          role="alert"
+          className="mb-6 flex flex-wrap items-center justify-between gap-4 border border-amber-400 bg-amber-50 p-5 text-sm text-amber-950"
+        >
+          <div>
+            <p className="font-medium">
+              Active enquiry limit reached ({activeEnquiryCount}/{MAX_ACTIVE_ENQUIRIES})
+            </p>
+            <p className="mt-1 text-xs leading-6 text-amber-900">
+              Customization and new artwork uploads are blocked until at least one of your active enquiries is completed, rejected, or cancelled.
+            </p>
+          </div>
+          {onViewEnquiries && (
+            <button
+              type="button"
+              onClick={onViewEnquiries}
+              className="min-h-10 bg-stone-900 px-4 text-xs font-medium text-white"
+            >
+              View My Enquiries
+            </button>
+          )}
+        </div>
+      )}
+
+      <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)] lg:gap-12">
+        <aside className="min-w-0 lg:sticky lg:top-6">
+          <div className="bg-[#e8e5dd] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 py-1">
+                <span className="text-xs tracking-widest">LIVE STUDIO PREVIEW</span>
+                {product.category === 'T-shirts' && (
+                  <span className="border border-stone-400 px-2 py-0.5 text-[11px]">
+                    {Math.round(normalPreviewAngle)}°
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {Array.from(new Set(config.zones.map((z) => z.side))).map((view) => (
                   <button
-                    key={zone.name}
+                    key={view}
                     type="button"
-                    aria-pressed={selected}
+                    aria-pressed={side === view}
                     onClick={() => {
-                      toggleZone(zone.name);
-                      setSide(zone.side);
-                      if (product.category === 'T-shirts') setPreviewAngle(viewAngleForSide(zone.side));
-                      setError('');
+                      setSide(view);
+                      if (product.category === 'T-shirts') setPreviewAngle(viewAngleForSide(view));
                     }}
-                    className={`inline-flex min-h-9 items-center gap-2 border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:ring-2 ${selected ? 'border-stone-900 bg-[#292d26] text-white' : 'border-stone-300 bg-[#faf9f6] text-stone-800 hover:border-stone-500'}`}
+                    className={`min-h-9 px-3 text-xs font-medium transition-colors focus-visible:ring-2 ${
+                      side === view
+                        ? 'bg-[#faf9f6] text-stone-900 shadow-xs'
+                        : 'text-stone-700 hover:bg-stone-300/70'
+                    }`}
                   >
-                    {art?.type.startsWith('image/') ? (
-                      <img src={art.data} alt="" className="h-4 w-4 rounded-xs bg-white object-contain" />
-                    ) : (
-                      <span aria-hidden="true">{selected ? '✓' : '+'}</span>
-                    )}
-                    <span>{zone.name}</span>
+                    {view} view
                   </button>
-                );
-              })}
+                ))}
+              </div>
+            </div>
+
+            {product.category === 'T-shirts' ? (
+              <div
+                role="slider"
+                tabIndex={0}
+                aria-label={`Rotate ${product.name} 3D studio preview`}
+                aria-valuemin={0}
+                aria-valuemax={359}
+                aria-valuenow={Math.round(normalPreviewAngle) % 360}
+                className="relative mx-auto aspect-[1/1.02] w-full cursor-grab touch-pan-y select-none outline-none active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-stone-600"
+                onPointerDown={(e) => {
+                  if (e.pointerType === 'mouse' && e.button !== 0) return;
+                  studioDrag.current = { x: e.clientX, angle: previewAngle };
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                }}
+                onPointerMove={(e) => {
+                  if (studioDrag.current) {
+                    setPreviewAngle(studioDrag.current.angle + (e.clientX - studioDrag.current.x) * 0.65);
+                  }
+                }}
+                onPointerUp={() => {
+                  studioDrag.current = null;
+                }}
+                onPointerCancel={() => {
+                  studioDrag.current = null;
+                }}
+                onKeyDown={(e) => {
+                  if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+                    e.preventDefault();
+                    setPreviewAngle(
+                      e.key === 'Home'
+                        ? 0
+                        : e.key === 'End'
+                          ? 180
+                          : previewAngle + (e.key === 'ArrowRight' ? 15 : -15),
+                    );
+                  }
+                }}
+              >
+                <Suspense fallback={null}>
+                  <ThreeShirtViewer
+                    colour={product.colors[colour] || '#242522'}
+                    angle={previewAngle}
+                    placements={studioPlacements}
+                  />
+                </Suspense>
+              </div>
+            ) : (
+              <div className="relative mx-auto aspect-[1.2] w-full max-w-md py-4">
+                <svg
+                  viewBox="0 0 320 240"
+                  role="img"
+                  aria-label={`${product.name}, ${side.toLowerCase()} preview`}
+                  className="h-full w-full drop-shadow-sm"
+                >
+                  <defs>
+                    <linearGradient id="studio-mug-shade" x1="0" y1="0" x2="1" y2="0">
+                      <stop offset="0%" stopColor="#000000" stopOpacity="0.14" />
+                      <stop offset="32%" stopColor="#ffffff" stopOpacity="0.14" />
+                      <stop offset="100%" stopColor="#000000" stopOpacity="0.22" />
+                    </linearGradient>
+                  </defs>
+                  {product.category === 'Mugs' ? (
+                    <>
+                      <ellipse cx="145" cy="202" rx="68" ry="10" fill="#00000018" />
+                      <path
+                        d="M210 74h22c18 0 28 12 28 42s-10 44-28 44h-22"
+                        stroke={product.colors[colour]}
+                        strokeWidth="18"
+                        strokeLinecap="round"
+                        fill="none"
+                      />
+                      <path
+                        d="M210 74h22c18 0 28 12 28 42s-10 44-28 44h-22"
+                        stroke="#00000018"
+                        strokeWidth="18"
+                        strokeLinecap="round"
+                        fill="none"
+                      />
+                      <rect x="77" y="48" width="136" height="148" rx="16" fill={product.colors[colour]} />
+                      <rect
+                        x="77"
+                        y="48"
+                        width="136"
+                        height="148"
+                        rx="16"
+                        fill="url(#studio-mug-shade)"
+                        stroke="#777066"
+                        strokeWidth="1"
+                      />
+                      <ellipse
+                        cx="145"
+                        cy="52"
+                        rx="68"
+                        ry="11"
+                        fill={product.colors[colour]}
+                        stroke="#777066"
+                        strokeWidth="1"
+                      />
+                      <ellipse cx="145" cy="52" rx="58" ry="7" fill="#00000028" />
+                      {activeSvgArt && (
+                        <image
+                          href={activeSvgArt}
+                          x="105"
+                          y="84"
+                          width="80"
+                          height="84"
+                          preserveAspectRatio="xMidYMid meet"
+                        />
+                      )}
+                    </>
+                  ) : product.category === 'Pants' ? (
+                    <>
+                      <ellipse cx="160" cy="222" rx="64" ry="8" fill="#00000014" />
+                      <path
+                        d="M108 24h104l14 188h-44l-22-116-22 116H94Z"
+                        fill={product.colors[colour]}
+                        stroke="#777066"
+                        strokeWidth="1.2"
+                        strokeLinejoin="round"
+                      />
+                      <path d="M108 42h104" stroke="#00000022" strokeWidth="1.5" />
+                      {activeSvgArt && (
+                        <image
+                          href={activeSvgArt}
+                          x="176"
+                          y="70"
+                          width="30"
+                          height="34"
+                          preserveAspectRatio="xMidYMid meet"
+                        />
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <rect
+                        x="34"
+                        y="42"
+                        width="252"
+                        height="162"
+                        rx="14"
+                        fill="#00000016"
+                        transform="translate(0, 6)"
+                      />
+                      <rect
+                        x="34"
+                        y="40"
+                        width="252"
+                        height="162"
+                        rx="14"
+                        fill={product.colors[colour]}
+                        stroke="#777066"
+                        strokeWidth="1.2"
+                      />
+                      <rect
+                        x="42"
+                        y="48"
+                        width="236"
+                        height="146"
+                        rx="10"
+                        fill="none"
+                        stroke="#ffffff26"
+                        strokeWidth="1"
+                        strokeDasharray="3 3"
+                      />
+                      {activeSvgArt && (
+                        <image
+                          href={activeSvgArt}
+                          x="70"
+                          y="56"
+                          width="180"
+                          height="130"
+                          preserveAspectRatio="xMidYMid meet"
+                        />
+                      )}
+                    </>
+                  )}
+                </svg>
+              </div>
+            )}
+
+            <div className="mt-2 space-y-3 border-t border-stone-300/80 pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] uppercase tracking-wider text-stone-600">Colour:</span>
+                  {product.colorNames.map((name, idx) => (
+                    <button
+                      key={name}
+                      type="button"
+                      title={name}
+                      aria-label={`Select colour ${name}`}
+                      aria-pressed={colour === idx}
+                      onClick={() => {
+                        setColour(idx);
+                        setQuantities((prev) => buildDefaultQuantities(product, idx, material, prev));
+                      }}
+                      className={`h-6 w-6 rounded-full border transition-transform ${
+                        colour === idx
+                          ? 'scale-110 border-stone-900 ring-2 ring-stone-900 ring-offset-2 ring-offset-[#e8e5dd]'
+                          : 'border-black/20 hover:scale-105'
+                      }`}
+                      style={{ background: product.colors[idx] || '#292d26' }}
+                    />
+                  ))}
+                  <span className="text-xs font-medium text-stone-800">{product.colorNames[colour]}</span>
+                </div>
+                <span className="text-[11px] text-stone-600">
+                  {activeZonesCount} {activeZonesCount === 1 ? 'zone' : 'zones'} active
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {config.zones.map((zone) => {
+                  const selected = Boolean(zones[zone.name]);
+                  const art = previewArtwork(zone.name);
+                  return (
+                    <button
+                      key={zone.name}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => {
+                        toggleZone(zone.name);
+                        setError('');
+                      }}
+                      className={`inline-flex min-h-9 items-center gap-2 border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:ring-2 ${
+                        selected
+                          ? 'border-stone-900 bg-[#292d26] text-white'
+                          : 'border-stone-300 bg-[#faf9f6] text-stone-800 hover:border-stone-500'
+                      }`}
+                    >
+                      {art?.type.startsWith('image/') ? (
+                        <img src={art.data} alt="" className="h-4 w-4 rounded-xs bg-white object-contain" />
+                      ) : (
+                        <span aria-hidden="true">{selected ? '✓' : '+'}</span>
+                      )}
+                      <span>{zone.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
-        </div>
-        <div className="border-x border-b border-stone-200 p-5"><h2 className="text-lg font-medium">{product.name}</h2><p className="mt-2 text-sm leading-6 text-stone-600">{product.colorNames[colour]} · {product.materials[material].name}</p><div className="mt-4 flex justify-between border-t border-stone-200 pt-4 text-sm"><span>{total} pieces · {Object.keys(zones).length} print zones</span><span className="font-medium">Quote pending</span></div><p className="mt-3 text-xs leading-6 text-stone-600">Custom print brief. Your final quotation and production timeline will be confirmed by the MANOC team.</p></div>
-      </aside>
-      <div className="min-w-0">
-        {saved ? <div className="border border-stone-300 p-7"><Icon name="check" /><h2 className="mt-5 text-3xl tracking-tight">Your brief is ready.</h2><p className="mt-4 text-sm leading-7 text-stone-600">Reference {saved}. Your enquiry summary was saved on this device only. It has not been sent to MANOC. Artwork remains in this session and must be reattached after leaving.</p><p className="mt-4 text-sm leading-7 text-stone-600">Admin delivery and quote confirmation are not connected in this preview. No payment or production has been initiated.</p><button className={`${outline} mt-6`} onClick={() => { setSaved(''); go(5); }}>Edit enquiry</button></div> : <>
-        <p className="mb-3 text-xs tracking-widest text-stone-600">STEP {step + 1} OF 6</p><h2 ref={heading} tabIndex={-1} className="mb-3 text-3xl font-medium tracking-tight outline-none">{['Choose your canvas.', 'A fit for everyone.', 'Where should it go?', 'Find the right scale.', 'Bring your artwork.', 'One last look.'][step]}</h2>
-        <p className="mb-7 text-sm leading-7 text-stone-600">{['Select your product, colour and material. All options are required.', 'Add quantities to each size you need. Zero means that size is not included.', 'Select one or more available zones. Switch views to see the back.', 'Choose a configured fixed print size for each selected zone.', `Upload up to ${config.maxDesigns} designs, then assign a design to each print zone.`, 'Review every detail. Pricing is an estimate only and will be confirmed by the team.'][step]}</p>
-        {error && <div role="alert" className="mb-6 border-l-2 border-red-700 bg-red-50 p-4 text-sm leading-6 text-red-800">{error}</div>}
-        {step === 0 && <div className="space-y-6"><label className="block text-sm">Product *<select className={field} value={product.id} onChange={e => selectProduct(e.target.value)}>{available.map(p => <option key={p.id} value={p.id} disabled={!p.inStock}>{p.name}{!p.inStock ? ' — unavailable' : ''}</option>)}</select></label><label className="block text-sm">Colour *<select className={field} value={colour} onChange={e => { setColour(Number(e.target.value)); setQuantities({}); }}>{product.colorNames.map((c, i) => <option key={c} value={i}>{c}</option>)}</select></label><label className="block text-sm">Material *<select className={field} value={material} onChange={e => { setMaterial(Number(e.target.value)); setQuantities({}); }}>{product.materials.map((m, i) => <option key={m.name} value={i}>{m.name}</option>)}</select></label><p className="border border-stone-200 p-4 text-sm leading-7 text-stone-600">Custom artwork replaces any predefined design. Changing product resets quantities and print zones; uploaded artwork is kept for reuse.</p></div>}
-        {step === 1 && <div><div className="divide-y divide-stone-200 border-y border-stone-200">{product.sizes.map(s => { const enabled = variantStock(product, colour, material, s) > 0; return <label key={s} className="flex min-h-20 items-center justify-between gap-4 py-3 text-sm"><span className={enabled ? 'font-medium' : 'text-stone-600 line-through'}>{s}{!enabled && ' — unavailable'}</span><input aria-label={`Quantity for ${s}`} type="number" min="0" step="1" max="9999" disabled={!enabled} value={quantities[s] || 0} onChange={e => setQuantities({ ...quantities, [s]: Math.max(0, Math.min(9999, Math.floor(Number(e.target.value)) || 0)) })} className="min-h-12 w-24 border border-stone-300 bg-transparent px-3 text-center focus-visible:ring-2 disabled:bg-stone-100" /></label>; })}</div><p aria-live="polite" className="mt-5 flex justify-between text-lg font-medium"><span>Total quantity</span><span>{total} pieces</span></p><p className="mt-4 text-xs leading-6 text-stone-600">Bulk quantities are requests, not reserved stock. Availability will be confirmed with your quote.</p></div>}
-        {step === 2 && <div className="grid gap-3 sm:grid-cols-2">{config.zones.map(zone => <button key={zone.name} aria-pressed={!!zones[zone.name]} onClick={() => { toggleZone(zone.name); setSide(zone.side); }} className={`${outline} min-h-20 justify-between ${zones[zone.name] ? 'border-stone-800 bg-stone-100' : ''}`}><span className="text-left">{zone.name}<span className="mt-1 block text-xs text-stone-600">{zone.side} view</span></span><Icon name={zones[zone.name] ? 'check' : 'plus'} /></button>)}</div>}
-        {step === 3 && <div className="space-y-6">{Object.keys(zones).map(name => <label key={name} className="block text-sm">{name} — print size *<select className={field} value={zones[name].size} onChange={e => setZones({ ...zones, [name]: { ...zones[name], size: e.target.value } })}><option value="">Choose a print size</option>{config.zones.find(z => z.name === name)?.sizes.map(s => <option key={s}>{s}</option>)}</select></label>)}</div>}
-        {step === 4 && <div className="space-y-6"><label className="block border border-dashed border-stone-400 p-5 text-sm">Add artwork *<input type="file" multiple accept={CUSTOMER_UPLOAD_ACCEPT} disabled={uploading || enquiryLimitReached} className="mt-4 min-h-11 w-full text-sm file:mr-3 file:border-0 file:bg-stone-200 file:px-3 file:py-3 disabled:cursor-not-allowed disabled:opacity-50" onChange={e => { void upload(e.target.files); e.target.value = ''; }} /><span className="mt-3 block text-xs leading-6 text-stone-600">PNG, JPG, WebP or PDF only · max 5 MB per file · {artworks.length}/{config.maxDesigns} designs. Transparent PNG, 300 DPI recommended.</span></label>{uploading && <p role="status" className="text-sm">Reading artwork…</p>}
-          {artworks.map(art => <div key={art.id} className="flex min-w-0 gap-4 border border-stone-200 p-4">{art.type.startsWith('image/') ? <Photo src={art.data} alt={art.name} className="h-20 w-20 shrink-0 bg-stone-100 object-contain" /> : <span className="flex h-20 w-20 shrink-0 items-center justify-center bg-stone-200 text-sm">PDF</span>}<div className="min-w-0 flex-1"><p className="break-all text-sm font-medium">{art.name}</p><p className="mt-1 text-xs text-stone-600">{(art.bytes / 1024 / 1024).toFixed(2)} MB</p><div className="flex flex-wrap gap-4"><label className="relative flex min-h-11 cursor-pointer items-center text-sm underline">Replace<input aria-label={`Replace ${art.name}`} type="file" accept={CUSTOMER_UPLOAD_ACCEPT} disabled={uploading || enquiryLimitReached} className="absolute inset-0 w-full cursor-pointer opacity-0 focus-visible:outline-2" onChange={e => { void upload(e.target.files, art.id); e.target.value = ''; }} /></label><button className="min-h-11 text-sm underline" onClick={() => { setArtworks(old => old.filter(a => a.id !== art.id)); setZones(old => Object.fromEntries(Object.entries(old).map(([n, z]) => [n, { ...z, art: z.art === art.id ? '' : z.art }]))); }}>Remove</button></div></div></div>)}
-          {Object.keys(zones).map(name => <label key={name} className="block text-sm">Artwork for {name} *<select className={field} value={zones[name].art} onChange={e => setZones({ ...zones, [name]: { ...zones[name], art: e.target.value } })}><option value="">Assign a design</option>{artworks.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>)}
-        </div>}
-        {step === 5 && <form id="custom-review" onSubmit={submit} className="space-y-6">
-          {[
-            { title: 'Product & variants', text: `${product.name} · ${product.colorNames[colour]} · ${product.materials[material].name}`, edit: 0 },
-            { title: `Size-wise quantities · ${total} total`, text: Object.entries(quantities).filter(([, q]) => q > 0).map(([s, q]) => `${s}: ${q}`).join(' · '), edit: 1 },
-            { title: 'Print zones & sizes', text: Object.entries(zones).map(([n, z]) => `${n}: ${z.size} → ${artworks.find(a => a.id === z.art)?.name || 'Not assigned'}`).join('\n'), edit: 3 },
-            { title: 'Uploaded artwork', text: artworks.map(a => a.name).join(', '), edit: 4 },
-          ].map(row => <div key={row.title} className="border-b border-stone-200 pb-4"><div className="flex justify-between gap-3"><h3 className="text-sm font-medium">{row.title}</h3><button type="button" onClick={() => go(row.edit)} className="min-h-11 shrink-0 text-sm underline">Edit</button></div><p className="whitespace-pre-line break-words text-sm leading-7 text-stone-600">{row.text}</p></div>)}
-          <div className="bg-[#eeede6] p-5"><div className="flex flex-wrap justify-between gap-3 text-sm font-medium"><span>Estimated custom total</span><span>To be confirmed</span></div><p className="mt-3 text-sm leading-7 text-stone-600">Custom pricing is not configured. Product, printing, setup, tax and delivery costs will be included in the admin-confirmed quote. No amount is due now.</p></div>
-          <div className="grid gap-5 sm:grid-cols-2">{(['name', 'email'] as const).map(key => <label key={key} className="text-sm">{key === 'name' ? 'Your name *' : 'Email address *'}<input required type={key === 'email' ? 'email' : 'text'} autoComplete={key} value={contact[key]} onChange={e => setContact({ ...contact, [key]: e.target.value })} className={field} /></label>)}</div>
-          <label className="block text-sm">Notes or preferred delivery date<textarea value={contact.notes} onChange={e => setContact({ ...contact, notes: e.target.value })} rows={3} className={`${field} py-3`} /></label>
-          <label className="flex min-h-11 items-start gap-3 text-sm leading-6"><input type="checkbox" required checked={contact.rights} onChange={e => setContact({ ...contact, rights: e.target.checked })} className="mt-1 h-4 w-4 shrink-0 accent-stone-800" />I own or have permission to reproduce this artwork. *</label>
-          {authLoading ? (
-            <p className="text-xs leading-6 text-stone-600">Checking your MANOC account session…</p>
-          ) : !isAuthenticated ? (
-            <div className="border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
-              <p className="font-medium">Sign in required to submit private artwork</p>
-              <p className="mt-1 text-xs leading-6 text-amber-900">Your session has signed out or expired. Sign in and you’ll return directly to this brief with your artwork kept intact.</p>
-              <button type="button" onClick={onLoginRequired} className="mt-3 min-h-10 bg-stone-900 px-4 text-xs font-medium text-white">Sign in / Create account</button>
+
+          <div className="border-x border-b border-stone-200 p-5">
+            <h2 className="text-lg font-medium">{product.name}</h2>
+            <p className="mt-1 text-sm leading-6 text-stone-600">
+              {product.colorNames[colour]} · {product.materials[material]?.name ?? 'Standard finish'}
+            </p>
+            <div className="mt-4 flex justify-between border-t border-stone-200 pt-4 text-sm">
+              <span>
+                {total} {total === 1 ? 'piece' : 'pieces'} · {activeZonesCount} print{' '}
+                {activeZonesCount === 1 ? 'zone' : 'zones'}
+              </span>
+              <span className="font-medium">Quote pending</span>
+            </div>
+            <p className="mt-2 text-xs leading-6 text-stone-600">
+              Custom print brief. Your final quotation and production timeline will be confirmed by the MANOC team.
+            </p>
+          </div>
+        </aside>
+
+        <form onSubmit={submit} className="min-w-0 space-y-6">
+          {saved ? (
+            <div className="border border-stone-300 p-7">
+              <Icon name="check" />
+              <h2 className="mt-5 text-3xl tracking-tight">Your brief is ready.</h2>
+              <p className="mt-4 text-sm leading-7 text-stone-600">
+                Reference {saved}. Your enquiry summary was saved on this device only.
+              </p>
+              <button className={`${outline} mt-6`} type="button" onClick={() => setSaved('')}>
+                Edit enquiry
+              </button>
             </div>
           ) : (
-            <p className="text-xs leading-6 text-stone-600">Signed in as <strong>{defaultContact?.name || contact.name}</strong> ({defaultContact?.email || contact.email}). Your artwork uploads directly to private storage and links to your MANOC enquiry.</p>
+            <>
+              {/* 01 · Design & Placements (Open first!) */}
+              <section className="border border-stone-200 bg-white p-5 md:p-6">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[11px] tracking-[0.18em] text-stone-500">01 · PLACE YOUR DESIGN</p>
+                    <h2 className="mt-1 text-xl font-medium tracking-tight">Upload & position your artwork</h2>
+                  </div>
+                  <span className="text-xs text-stone-500">
+                    {artworks.length}/{config.maxDesigns} files
+                  </span>
+                </div>
+
+                <label
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    if (!uploading && !enquiryLimitReached) setDragActive(true);
+                  }}
+                  onDragLeave={() => setDragActive(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDragActive(false);
+                    if (!uploading && !enquiryLimitReached) void upload(e.dataTransfer.files);
+                  }}
+                  className={`flex cursor-pointer flex-col items-center justify-center border border-dashed p-6 text-center transition-colors ${
+                    dragActive
+                      ? 'border-stone-900 bg-[#eeede6]'
+                      : 'border-stone-400 bg-[#faf9f6] hover:border-stone-700'
+                  } ${uploading || enquiryLimitReached ? 'cursor-not-allowed opacity-60' : ''}`}
+                >
+                  <span className="text-sm font-medium text-stone-900">
+                    {uploading
+                      ? 'Loading artwork preview…'
+                      : artworks.length
+                        ? 'Drop another artwork or click to add more'
+                        : 'Drop your design here, or click to upload'}
+                  </span>
+                  <span className="mt-1.5 text-xs text-stone-600">
+                    PNG, JPG, WebP or PDF · max 5 MB per file · Transparent PNG at 300 DPI recommended
+                  </span>
+                  <input
+                    type="file"
+                    multiple
+                    accept={CUSTOMER_UPLOAD_ACCEPT}
+                    disabled={uploading || enquiryLimitReached}
+                    className="sr-only"
+                    onChange={(e) => {
+                      void upload(e.target.files);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+
+                {artworks.length > 0 && (
+                  <div className="mt-4 space-y-3">
+                    {artworks.map((art) => (
+                      <div
+                        key={art.id}
+                        className="flex flex-col gap-3 border border-stone-200 bg-[#faf9f6] p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          {art.type.startsWith('image/') ? (
+                            <Photo
+                              src={art.data}
+                              alt={art.name}
+                              className="h-14 w-14 shrink-0 border border-stone-200 bg-white object-contain"
+                            />
+                          ) : (
+                            <span className="flex h-14 w-14 shrink-0 items-center justify-center border border-stone-200 bg-stone-100 text-xs font-medium">
+                              PDF
+                            </span>
+                          )}
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-medium">{art.name}</p>
+                            <p className="text-xs text-stone-600">
+                              {(art.bytes / 1024 / 1024).toFixed(2)} MB
+                            </p>
+                            <div className="mt-1.5 flex flex-wrap gap-1.5">
+                              {config.zones.map((z) => {
+                                const applied = zones[z.name]?.art === art.id;
+                                return (
+                                  <button
+                                    key={z.name}
+                                    type="button"
+                                    onClick={() => assignArtworkToZone(z.name, art.id)}
+                                    className={`border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                                      applied
+                                        ? 'border-stone-900 bg-[#292d26] text-white'
+                                        : 'border-stone-300 bg-white text-stone-700 hover:border-stone-600'
+                                    }`}
+                                  >
+                                    {applied ? `On ${z.name} ✓` : `+ ${z.name}`}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-3 text-xs">
+                          <label className="relative cursor-pointer underline">
+                            Replace
+                            <input
+                              aria-label={`Replace ${art.name}`}
+                              type="file"
+                              accept={CUSTOMER_UPLOAD_ACCEPT}
+                              disabled={uploading || enquiryLimitReached}
+                              className="sr-only"
+                              onChange={(e) => {
+                                void upload(e.target.files, art.id);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            className="underline text-stone-600 hover:text-red-700"
+                            onClick={() => {
+                              setArtworks((old) => old.filter((a) => a.id !== art.id));
+                              setZones((old) =>
+                                Object.fromEntries(
+                                  Object.entries(old).map(([n, z]) => [
+                                    n,
+                                    { ...z, art: z.art === art.id ? '' : z.art },
+                                  ]),
+                                ),
+                              );
+                            }}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="mt-5 border-t border-stone-200 pt-5">
+                  <p className="mb-3 text-xs font-medium uppercase tracking-wider text-stone-600">
+                    Print zones &amp; sizes
+                  </p>
+                  <div className="space-y-3">
+                    {config.zones.map((zone) => {
+                      const active = zones[zone.name];
+                      return (
+                        <div
+                          key={zone.name}
+                          className={`border p-3.5 transition-colors ${
+                            active ? 'border-stone-800 bg-[#faf9f6]' : 'border-stone-200 bg-white'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              aria-pressed={Boolean(active)}
+                              onClick={() => {
+                                toggleZone(zone.name);
+                                setError('');
+                              }}
+                              className="flex items-center gap-2.5 text-left text-sm font-medium"
+                            >
+                              <span
+                                className={`flex h-5 w-5 items-center justify-center border text-xs ${
+                                  active
+                                    ? 'border-stone-900 bg-[#292d26] text-white'
+                                    : 'border-stone-400 text-stone-600'
+                                }`}
+                              >
+                                {active ? '✓' : '+'}
+                              </span>
+                              <span>{zone.name}</span>
+                              <span className="text-xs font-normal text-stone-500">({zone.side} view)</span>
+                            </button>
+                            {active && (
+                              <button
+                                type="button"
+                                onClick={() => focusZoneView(zone.name)}
+                                className="text-xs text-stone-600 underline"
+                              >
+                                Preview {zone.side.toLowerCase()}
+                              </button>
+                            )}
+                          </div>
+
+                          {active && (
+                            <div className="mt-3 flex flex-col gap-3 border-t border-stone-200 pt-3 sm:flex-row sm:items-center sm:justify-between">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="mr-1 text-xs text-stone-600">Print size:</span>
+                                {zone.sizes.map((sz) => (
+                                  <button
+                                    key={sz}
+                                    type="button"
+                                    onClick={() =>
+                                      setZones((old) => ({
+                                        ...old,
+                                        [zone.name]: { ...old[zone.name], size: sz },
+                                      }))
+                                    }
+                                    className={`border px-2.5 py-1 text-xs transition-colors ${
+                                      active.size === sz
+                                        ? 'border-stone-900 bg-[#292d26] text-white'
+                                        : 'border-stone-300 bg-white text-stone-700 hover:border-stone-500'
+                                    }`}
+                                  >
+                                    {sz}
+                                  </button>
+                                ))}
+                              </div>
+                              {artworks.length > 0 && (
+                                <select
+                                  aria-label={`Artwork for ${zone.name}`}
+                                  value={active.art}
+                                  onChange={(e) =>
+                                    setZones((old) => ({
+                                      ...old,
+                                      [zone.name]: { ...old[zone.name], art: e.target.value },
+                                    }))
+                                  }
+                                  className="h-9 border border-stone-300 bg-white px-2.5 text-xs"
+                                >
+                                  <option value="">Choose artwork</option>
+                                  {artworks.map((a) => (
+                                    <option key={a.id} value={a.id}>
+                                      {a.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </section>
+
+              {/* 02 · Product, Colour & Material */}
+              <section className="border border-stone-200 bg-white p-5 md:p-6 space-y-5">
+                <div>
+                  <p className="text-[11px] tracking-[0.18em] text-stone-500">02 · PRODUCT &amp; FINISH</p>
+                  <h2 className="mt-1 text-xl font-medium tracking-tight">Choose your canvas</h2>
+                </div>
+
+                <div>
+                  <p className="mb-2 text-xs font-medium text-stone-700">Product</p>
+                  <div className="flex flex-wrap gap-2">
+                    {available.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        disabled={!p.inStock}
+                        onClick={() => selectProduct(p.id)}
+                        className={`min-h-10 border px-3.5 py-2 text-xs font-medium transition-colors ${
+                          product.id === p.id
+                            ? 'border-stone-900 bg-[#292d26] text-white'
+                            : 'border-stone-300 bg-[#faf9f6] text-stone-800 hover:border-stone-600'
+                        } disabled:cursor-not-allowed disabled:opacity-45`}
+                      >
+                        {p.name}
+                        {!p.inStock ? ' (Out of stock)' : ''}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid gap-5 sm:grid-cols-2">
+                  <div>
+                    <p className="mb-2 text-xs font-medium text-stone-700">
+                      Colour — <span className="font-normal text-stone-600">{product.colorNames[colour]}</span>
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {product.colorNames.map((name, idx) => (
+                        <button
+                          key={name}
+                          type="button"
+                          onClick={() => {
+                            setColour(idx);
+                            setQuantities((prev) => buildDefaultQuantities(product, idx, material, prev));
+                          }}
+                          className={`inline-flex items-center gap-2 border px-3 py-1.5 text-xs ${
+                            colour === idx
+                              ? 'border-stone-900 bg-[#eeede6] font-medium'
+                              : 'border-stone-300 bg-white hover:border-stone-500'
+                          }`}
+                        >
+                          <span
+                            className="h-3.5 w-3.5 rounded-full border border-black/20"
+                            style={{ background: product.colors[idx] || '#292d26' }}
+                          />
+                          <span>{name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <p className="mb-2 text-xs font-medium text-stone-700">Material</p>
+                    <div className="flex flex-wrap gap-2">
+                      {product.materials.map((m, idx) => (
+                        <button
+                          key={m.name}
+                          type="button"
+                          onClick={() => {
+                            setMaterial(idx);
+                            setQuantities((prev) => buildDefaultQuantities(product, colour, idx, prev));
+                          }}
+                          className={`border px-3 py-1.5 text-xs ${
+                            material === idx
+                              ? 'border-stone-900 bg-[#292d26] text-white'
+                              : 'border-stone-300 bg-white text-stone-800 hover:border-stone-500'
+                          }`}
+                        >
+                          {m.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              {/* 03 · Sizes, Quantities & Submit Brief */}
+              <section className="border border-stone-200 bg-white p-5 md:p-6 space-y-5">
+                <div className="flex flex-wrap items-end justify-between gap-2">
+                  <div>
+                    <p className="text-[11px] tracking-[0.18em] text-stone-500">03 · SIZES &amp; REQUEST QUOTE</p>
+                    <h2 className="mt-1 text-xl font-medium tracking-tight">Quantities &amp; brief details</h2>
+                  </div>
+                  <span className="text-sm font-medium">{total} pieces selected</span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                  {product.sizes.map((s) => {
+                    const enabled = variantStock(product, colour, material, s) > 0;
+                    const qty = quantities[s] || 0;
+                    return (
+                      <div
+                        key={s}
+                        className={`flex items-center justify-between border px-3 py-2 ${
+                          !enabled
+                            ? 'border-stone-200 bg-stone-50 opacity-60'
+                            : qty > 0
+                              ? 'border-stone-900 bg-[#faf9f6]'
+                              : 'border-stone-300 bg-white'
+                        }`}
+                      >
+                        <span className={`text-sm font-medium ${!enabled ? 'line-through text-stone-500' : ''}`}>
+                          {s}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={!enabled || qty <= 0}
+                            aria-label={`Decrease ${s} quantity`}
+                            onClick={() =>
+                              setQuantities({ ...quantities, [s]: Math.max(0, qty - 1) })
+                            }
+                            className="flex h-7 w-7 items-center justify-center border border-stone-300 text-sm disabled:opacity-40"
+                          >
+                            −
+                          </button>
+                          <input
+                            aria-label={`Quantity for ${s}`}
+                            type="number"
+                            min="0"
+                            step="1"
+                            max="9999"
+                            disabled={!enabled}
+                            value={qty}
+                            onChange={(e) =>
+                              setQuantities({
+                                ...quantities,
+                                [s]: Math.max(0, Math.min(9999, Math.floor(Number(e.target.value)) || 0)),
+                              })
+                            }
+                            className="h-7 w-11 bg-transparent text-center text-sm font-medium outline-none"
+                          />
+                          <button
+                            type="button"
+                            disabled={!enabled}
+                            aria-label={`Increase ${s} quantity`}
+                            onClick={() =>
+                              setQuantities({ ...quantities, [s]: Math.min(9999, qty + 1) })
+                            }
+                            className="flex h-7 w-7 items-center justify-center border border-stone-300 text-sm disabled:opacity-40"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="bg-[#eeede6] p-4 text-sm">
+                  <div className="flex flex-wrap justify-between gap-2 font-medium">
+                    <span>Estimated custom total</span>
+                    <span>To be confirmed</span>
+                  </div>
+                  <p className="mt-1.5 text-xs leading-6 text-stone-600">
+                    Product, printing, setup, tax and delivery costs are confirmed in your custom quote. No payment is due now.
+                  </p>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {(['name', 'email'] as const).map((key) => (
+                    <label key={key} className="text-sm">
+                      {key === 'name' ? 'Your name *' : 'Email address *'}
+                      <input
+                        required
+                        type={key === 'email' ? 'email' : 'text'}
+                        autoComplete={key}
+                        value={contact[key]}
+                        onChange={(e) => setContact({ ...contact, [key]: e.target.value })}
+                        className={field}
+                      />
+                    </label>
+                  ))}
+                </div>
+
+                <label className="block text-sm">
+                  Notes or preferred delivery date
+                  <textarea
+                    value={contact.notes}
+                    onChange={(e) => setContact({ ...contact, notes: e.target.value })}
+                    rows={2}
+                    placeholder="Placement notes, event date, or custom instructions…"
+                    className={`${field} py-2.5`}
+                  />
+                </label>
+
+                <label className="flex min-h-10 items-start gap-3 text-sm leading-6">
+                  <input
+                    type="checkbox"
+                    required
+                    checked={contact.rights}
+                    onChange={(e) => setContact({ ...contact, rights: e.target.checked })}
+                    className="mt-1 h-4 w-4 shrink-0 accent-stone-800"
+                  />
+                  I own or have permission to reproduce this artwork. *
+                </label>
+
+                {authLoading ? (
+                  <p className="text-xs leading-6 text-stone-600">Checking your MANOC account session…</p>
+                ) : !isAuthenticated ? (
+                  <div className="border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+                    <p className="font-medium">Sign in required to submit private artwork</p>
+                    <p className="mt-1 text-xs leading-6 text-amber-900">
+                      Sign in and you’ll return directly to this brief with your artwork kept intact.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={onLoginRequired}
+                      className="mt-3 min-h-10 bg-stone-900 px-4 text-xs font-medium text-white"
+                    >
+                      Sign in / Create account
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-xs leading-6 text-stone-600">
+                    Signed in as <strong>{defaultContact?.name || contact.name}</strong> (
+                    {defaultContact?.email || contact.email}). Your artwork uploads directly to private storage.
+                  </p>
+                )}
+
+                {error && (
+                  <div role="alert" className="border-l-2 border-red-700 bg-red-50 px-4 py-3 text-sm text-red-800">
+                    {error}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-4 border-t border-stone-200 pt-5">
+                  <p className="text-xs text-stone-600">
+                    {total} {total === 1 ? 'piece' : 'pieces'} · {activeZonesCount} print{' '}
+                    {activeZonesCount === 1 ? 'zone' : 'zones'}
+                  </p>
+                  <button
+                    disabled={uploading || enquiryLimitReached}
+                    type="submit"
+                    className={`${button} disabled:cursor-not-allowed disabled:bg-stone-500`}
+                  >
+                    {uploading ? 'Submitting enquiry…' : 'Submit Custom Enquiry'} <Icon name="arrow" />
+                  </button>
+                </div>
+              </section>
+            </>
           )}
-        </form>}
-        {error && <div role="alert" className="mt-6 border-l-2 border-red-700 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>}
-        <div className="mt-9 flex flex-wrap justify-between gap-4 border-t border-stone-200 pt-6"><button disabled={step === 0 || uploading} className={`${outline} disabled:cursor-not-allowed disabled:text-stone-500`} onClick={() => go(step - 1)}>Back</button>{step < 5 ? <button disabled={uploading || enquiryLimitReached} className={`${button} disabled:cursor-not-allowed disabled:bg-stone-500`} onClick={() => { const message = validate(step); if (message) setError(message); else go(step + 1); }}>Continue <Icon name="arrow" /></button> : <button disabled={uploading || enquiryLimitReached} type="submit" form="custom-review" className={`${button} disabled:cursor-not-allowed disabled:bg-stone-500`}>{uploading ? 'Saving enquiry…' : 'Submit Custom Enquiry'} <Icon name="arrow" /></button>}</div>
-        </>}
+        </form>
       </div>
-    </div>
-  </section>;
+    </section>
+  );
 }
 type DesignProduct = {
   productId?: string;
