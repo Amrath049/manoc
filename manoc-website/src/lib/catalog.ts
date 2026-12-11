@@ -17,6 +17,18 @@ export interface PublicSettings {
     supportEmail: string;
     businessHours: string;
   };
+  homepage?: {
+    announcementText: string;
+    announcementRightText: string;
+    heroEyebrow: string;
+    heroHeadingLine1: string;
+    heroHeadingItalic: string;
+    heroSubtitle: string;
+    heroCtaLabel: string;
+    heroImageUrl: string;
+    heroImageAssetId?: string | null;
+    heroBadgeText: string;
+  };
 }
 
 export interface ApiCategory {
@@ -25,6 +37,10 @@ export interface ApiCategory {
   slug: string;
   description?: string | null;
   sortOrder?: number;
+  imageAsset?: {
+    id: string;
+    publicUrl: string | null;
+  } | null;
 }
 
 export interface ApiProductAttribute {

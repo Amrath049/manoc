@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, apiRequest } from "./lib/api";
+import { resolveMediaUrl, uploadFileToStorage } from "./lib/uploads";
 import {
   createAdminTeamUser,
   fetchAdminAuditLogs,
@@ -17,7 +18,32 @@ import {
   type AdminDashboardResponse,
   type AdminQuotationRow,
   type AdminTeamUser,
+  type HomepageBannerSettings,
 } from "./lib/operations";
+
+type AdminCategoryRow = {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  isActive: boolean;
+  imageAssetId: string | null;
+  imageAsset?: { id: string; publicUrl: string | null } | null;
+};
+
+const DEFAULT_HOMEPAGE_BANNER: HomepageBannerSettings = {
+  announcementText: "Made for everyday. Made to be yours.",
+  announcementRightText: "Free shipping on orders ₹2,000+",
+  heroEyebrow: "THE EVERYDAY COLLECTION",
+  heroHeadingLine1: "Everyday pieces.",
+  heroHeadingItalic: "Uniquely you.",
+  heroSubtitle:
+    "Original fashion. Personal prints. Discover your next favourite tee, or bring your own artwork to life.",
+  heroCtaLabel: "Shop Collection",
+  heroImageUrl: "/images/manoc-printed-campaign.png",
+  heroImageAssetId: null,
+  heroBadgeText: "WEAR YOUR POINT OF VIEW.",
+};
 
 const inputClass =
   "h-10 w-full rounded-md border border-border bg-white px-3 text-xs outline-none focus:border-primary focus:ring-2 focus:ring-indigo-100";
@@ -437,8 +463,13 @@ export function SettingsPage() {
   const [supportWhatsapp, setSupportWhatsapp] = useState("");
   const [supportEmail, setSupportEmail] = useState("");
 
-  const [categories, setCategories] = useState<Array<{ id: string; name: string; isActive: boolean }>>([]);
+  const [categories, setCategories] = useState<AdminCategoryRow[]>([]);
+  const [categoryDescriptions, setCategoryDescriptions] = useState<Record<string, string>>({});
   const [newCategory, setNewCategory] = useState("");
+  const [newCategoryDescription, setNewCategoryDescription] = useState("");
+  const [uploadingCategoryId, setUploadingCategoryId] = useState<string | null>(null);
+  const [banner, setBanner] = useState<HomepageBannerSettings>(DEFAULT_HOMEPAGE_BANNER);
+  const [uploadingBanner, setUploadingBanner] = useState(false);
   const [admins, setAdmins] = useState<AdminTeamUser[]>([]);
   const [newAdmin, setNewAdmin] = useState({ name: "", email: "", password: "", adminSubRole: "SUPPORT" });
 
@@ -446,9 +477,7 @@ export function SettingsPage() {
     try {
       const [settingsRes, catsRes, adminsRes] = await Promise.all([
         fetchAdminSettings(),
-        apiRequest<Array<{ id: string; name: string; isActive: boolean }>>("/admin/categories").then(
-          (r) => r.data,
-        ),
+        apiRequest<AdminCategoryRow[]>("/admin/categories").then((r) => r.data),
         fetchAdminTeamUsers(),
       ]);
       setShippingCharge(Number(settingsRes.shipping.defaultShippingCharge ?? 80));
@@ -459,7 +488,13 @@ export function SettingsPage() {
       setSupportPhone(String(settingsRes.contact_details.phone ?? ""));
       setSupportWhatsapp(String(settingsRes.contact_details.whatsapp ?? ""));
       setSupportEmail(String(settingsRes.contact_details.supportEmail ?? ""));
+      if (settingsRes.homepage_banner) {
+        setBanner({ ...DEFAULT_HOMEPAGE_BANNER, ...settingsRes.homepage_banner });
+      }
       setCategories(catsRes);
+      setCategoryDescriptions(
+        Object.fromEntries(catsRes.map((cat) => [cat.id, cat.description ?? ""])),
+      );
       setAdmins(adminsRes);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load settings");
@@ -470,7 +505,7 @@ export function SettingsPage() {
     void loadAll();
   }, [loadAll]);
 
-  const handleSaveSettings = async () => {
+  const handleSaveSettings = async (bannerOverride?: HomepageBannerSettings) => {
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -490,6 +525,7 @@ export function SettingsPage() {
           whatsapp: supportWhatsapp,
           supportEmail,
         },
+        homepage_banner: { ...(bannerOverride ?? banner) },
       });
       setNotice("Platform settings saved.");
     } catch (err) {
@@ -499,14 +535,122 @@ export function SettingsPage() {
     }
   };
 
+  const handleUploadCategoryImage = async (cat: AdminCategoryRow, file?: File) => {
+    if (!file) return;
+    setUploadingCategoryId(cat.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const uploaded = await uploadFileToStorage(file, "CATEGORY_IMAGE");
+      await apiRequest(`/admin/categories/${cat.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ imageAssetId: uploaded.id }),
+      });
+      setNotice(`Updated image for ${cat.name}.`);
+      await loadAll();
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "Failed to upload category image",
+      );
+    } finally {
+      setUploadingCategoryId(null);
+    }
+  };
+
+  const handleRemoveCategoryImage = async (cat: AdminCategoryRow) => {
+    setUploadingCategoryId(cat.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await apiRequest(`/admin/categories/${cat.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ imageAssetId: null }),
+      });
+      setNotice(`Removed image for ${cat.name}.`);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to remove category image");
+    } finally {
+      setUploadingCategoryId(null);
+    }
+  };
+
+  const handleSaveCategoryDescription = async (cat: AdminCategoryRow) => {
+    setError(null);
+    setNotice(null);
+    try {
+      await apiRequest(`/admin/categories/${cat.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ description: categoryDescriptions[cat.id] ?? "" }),
+      });
+      setNotice(`Saved caption for ${cat.name}.`);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to update category");
+    }
+  };
+
+  const handleUploadBannerImage = async (file?: File) => {
+    if (!file) return;
+    setUploadingBanner(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const uploaded = await uploadFileToStorage(file, "BANNER_IMAGE");
+      const nextBanner: HomepageBannerSettings = {
+        ...banner,
+        heroImageUrl: uploaded.publicUrl || DEFAULT_HOMEPAGE_BANNER.heroImageUrl,
+        heroImageAssetId: uploaded.id,
+      };
+      setBanner(nextBanner);
+      await handleSaveSettings(nextBanner);
+      setNotice("Homepage banner image uploaded and published.");
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "Failed to upload banner image",
+      );
+    } finally {
+      setUploadingBanner(false);
+    }
+  };
+
+  const handleResetBannerImage = async () => {
+    const nextBanner: HomepageBannerSettings = {
+      ...banner,
+      heroImageUrl: DEFAULT_HOMEPAGE_BANNER.heroImageUrl,
+      heroImageAssetId: null,
+    };
+    setBanner(nextBanner);
+    await handleSaveSettings(nextBanner);
+  };
+
   const handleAddCategory = async () => {
     if (!newCategory.trim()) return;
-    await apiRequest("/admin/categories", {
-      method: "POST",
-      body: JSON.stringify({ name: newCategory.trim(), sortOrder: categories.length + 1 }),
-    });
-    setNewCategory("");
-    await loadAll();
+    setError(null);
+    try {
+      await apiRequest("/admin/categories", {
+        method: "POST",
+        body: JSON.stringify({
+          name: newCategory.trim(),
+          description: newCategoryDescription.trim() || undefined,
+          sortOrder: categories.length + 1,
+        }),
+      });
+      setNewCategory("");
+      setNewCategoryDescription("");
+      setNotice("Category added.");
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to create category");
+    }
   };
 
   const handleCreateAdmin = async () => {
@@ -530,7 +674,7 @@ export function SettingsPage() {
             Configure MANOC shipping, COD limits, contact channels, categories, and team access.
           </p>
         </div>
-        {(tab === "Shipping & COD" || tab === "Contact Details") && (
+        {(tab === "Shipping & COD" || tab === "Contact Details" || tab === "Homepage & Banner") && (
           <button
             disabled={saving}
             onClick={() => void handleSaveSettings()}
@@ -554,7 +698,13 @@ export function SettingsPage() {
 
       <div className="grid gap-6 lg:grid-cols-[220px_1fr]">
         <nav className="h-fit rounded-lg border border-border bg-white p-2 shadow-card">
-          {["Shipping & COD", "Contact Details", "Product Categories", "Admin Accounts"].map((item) => (
+          {[
+            "Shipping & COD",
+            "Contact Details",
+            "Homepage & Banner",
+            "Product Categories",
+            "Admin Accounts",
+          ].map((item) => (
             <button
               key={item}
               onClick={() => setTab(item)}
@@ -646,34 +796,261 @@ export function SettingsPage() {
             </div>
           )}
 
-          {tab === "Product Categories" && (
-            <div className="max-w-xl space-y-3 text-xs">
-              {categories.map((cat) => (
-                <div key={cat.id} className="flex items-center justify-between rounded border border-border p-3">
-                  <span className="font-semibold">{cat.name}</span>
-                  <button
-                    onClick={() =>
-                      void apiRequest(`/admin/categories/${cat.id}`, {
-                        method: "PATCH",
-                        body: JSON.stringify({ isActive: !cat.isActive }),
-                      }).then(loadAll)
-                    }
-                    className={`font-semibold ${cat.isActive ? "text-success" : "text-muted"}`}
-                  >
-                    {cat.isActive ? "Active" : "Inactive"}
-                  </button>
+          {tab === "Homepage & Banner" && (
+            <div className="grid max-w-3xl gap-5 text-xs">
+              <div className="space-y-3 rounded-lg border border-border bg-slate-50/60 p-4">
+                <p className="font-semibold text-slate-900">Top announcement bar</p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="font-semibold">
+                    Primary announcement text
+                    <input
+                      value={banner.announcementText}
+                      onChange={(e) => setBanner({ ...banner, announcementText: e.target.value })}
+                      placeholder="Made for everyday. Made to be yours."
+                      className={`${inputClass} mt-1`}
+                    />
+                  </label>
+                  <label className="font-semibold">
+                    Right-side announcement text (optional)
+                    <input
+                      value={banner.announcementRightText}
+                      onChange={(e) =>
+                        setBanner({ ...banner, announcementRightText: e.target.value })
+                      }
+                      placeholder="Free shipping on orders ₹2,000+"
+                      className={`${inputClass} mt-1`}
+                    />
+                  </label>
                 </div>
-              ))}
-              <div className="flex gap-2 pt-2">
+              </div>
+
+              <div className="space-y-3 rounded-lg border border-border p-4">
+                <p className="font-semibold text-slate-900">Hero banner text & CTA</p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="font-semibold">
+                    Eyebrow label
+                    <input
+                      value={banner.heroEyebrow}
+                      onChange={(e) => setBanner({ ...banner, heroEyebrow: e.target.value })}
+                      className={`${inputClass} mt-1`}
+                    />
+                  </label>
+                  <label className="font-semibold">
+                    Primary button text
+                    <input
+                      value={banner.heroCtaLabel}
+                      onChange={(e) => setBanner({ ...banner, heroCtaLabel: e.target.value })}
+                      className={`${inputClass} mt-1`}
+                    />
+                  </label>
+                  <label className="font-semibold">
+                    Main heading (line 1)
+                    <input
+                      value={banner.heroHeadingLine1}
+                      onChange={(e) => setBanner({ ...banner, heroHeadingLine1: e.target.value })}
+                      className={`${inputClass} mt-1`}
+                    />
+                  </label>
+                  <label className="font-semibold">
+                    Italic accent heading (line 2)
+                    <input
+                      value={banner.heroHeadingItalic}
+                      onChange={(e) => setBanner({ ...banner, heroHeadingItalic: e.target.value })}
+                      className={`${inputClass} mt-1`}
+                    />
+                  </label>
+                </div>
+                <label className="block font-semibold">
+                  Hero subtitle
+                  <textarea
+                    rows={2}
+                    value={banner.heroSubtitle}
+                    onChange={(e) => setBanner({ ...banner, heroSubtitle: e.target.value })}
+                    className="mt-1 w-full rounded-md border border-border bg-white p-3 text-xs outline-none focus:border-primary focus:ring-2 focus:ring-indigo-100"
+                  />
+                </label>
+                <label className="block font-semibold sm:max-w-sm">
+                  Banner corner badge text
+                  <input
+                    value={banner.heroBadgeText}
+                    onChange={(e) => setBanner({ ...banner, heroBadgeText: e.target.value })}
+                    className={`${inputClass} mt-1`}
+                  />
+                </label>
+              </div>
+
+              <div className="space-y-3 rounded-lg border border-border p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="font-semibold text-slate-900">Hero banner image</p>
+                    <p className="text-[11px] text-muted">
+                      Upload PNG, JPG, or WebP (max 5 MB). Stored in public R2 storage and reflected live on the homepage.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label className="inline-flex h-9 cursor-pointer items-center rounded-md bg-primary px-3 font-semibold text-white hover:opacity-95">
+                      {uploadingBanner ? "Uploading…" : "Upload banner image"}
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        disabled={uploadingBanner}
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = "";
+                          void handleUploadBannerImage(file);
+                        }}
+                      />
+                    </label>
+                    {banner.heroImageAssetId && (
+                      <button
+                        type="button"
+                        onClick={() => void handleResetBannerImage()}
+                        className="h-9 rounded-md border border-border px-3 font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Reset to default
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="overflow-hidden rounded-lg border border-border bg-slate-100">
+                  {banner.heroImageUrl.startsWith("http") || banner.heroImageUrl.startsWith("/uploads") ? (
+                    <img
+                      src={resolveMediaUrl(banner.heroImageUrl)}
+                      alt="Homepage banner preview"
+                      className="h-52 w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-32 flex-col items-center justify-center gap-1 px-4 text-center text-muted">
+                      <span className="font-semibold text-slate-700">Using storefront default banner image</span>
+                      <span className="text-[11px]">{banner.heroImageUrl}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === "Product Categories" && (
+            <div className="max-w-3xl space-y-4 text-xs">
+              <p className="text-muted">
+                Upload category thumbnails to Cloudflare R2 and edit descriptions shown on the storefront homepage and Categories page.
+              </p>
+              {categories.map((cat) => {
+                const thumbUrl = resolveMediaUrl(cat.imageAsset?.publicUrl);
+                const busy = uploadingCategoryId === cat.id;
+                const descValue = categoryDescriptions[cat.id] ?? "";
+                const descDirty = descValue !== (cat.description ?? "");
+                return (
+                  <div
+                    key={cat.id}
+                    className="flex flex-col gap-3 rounded-lg border border-border p-4 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="flex min-w-0 flex-1 items-start gap-3">
+                      <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-slate-100 text-[10px] text-muted">
+                        {thumbUrl ? (
+                          <img
+                            src={thumbUrl}
+                            alt={cat.name}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <span>No image</span>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-slate-900">{cat.name}</span>
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-muted">
+                            /{cat.slug}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <input
+                            value={descValue}
+                            onChange={(e) =>
+                              setCategoryDescriptions((prev) => ({
+                                ...prev,
+                                [cat.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Short storefront caption (e.g. Your new daily uniform)"
+                            className="h-8 w-full rounded border border-border bg-white px-2.5 text-xs outline-none focus:border-primary"
+                          />
+                          {descDirty && (
+                            <button
+                              type="button"
+                              onClick={() => void handleSaveCategoryDescription(cat)}
+                              className="h-8 shrink-0 rounded bg-slate-900 px-2.5 font-semibold text-white"
+                            >
+                              Save
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex h-8 cursor-pointer items-center rounded border border-border bg-white px-2.5 font-semibold text-slate-700 hover:bg-slate-50">
+                        {busy ? "Working…" : thumbUrl ? "Change image" : "Add image"}
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          disabled={busy}
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = "";
+                            void handleUploadCategoryImage(cat, file);
+                          }}
+                        />
+                      </label>
+                      {thumbUrl && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleRemoveCategoryImage(cat)}
+                          className="h-8 rounded border border-red-200 px-2.5 font-semibold text-danger hover:bg-red-50 disabled:opacity-50"
+                        >
+                          Remove
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void apiRequest(`/admin/categories/${cat.id}`, {
+                            method: "PATCH",
+                            body: JSON.stringify({ isActive: !cat.isActive }),
+                          }).then(loadAll)
+                        }
+                        className={`h-8 rounded px-2.5 font-semibold ${
+                          cat.isActive
+                            ? "bg-green-50 text-success"
+                            : "bg-slate-100 text-muted"
+                        }`}
+                      >
+                        {cat.isActive ? "Active" : "Inactive"}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+              <div className="flex flex-col gap-2 pt-2 sm:flex-row">
                 <input
                   value={newCategory}
                   onChange={(e) => setNewCategory(e.target.value)}
                   placeholder="New category name…"
                   className={inputClass}
                 />
+                <input
+                  value={newCategoryDescription}
+                  onChange={(e) => setNewCategoryDescription(e.target.value)}
+                  placeholder="Short caption (optional)…"
+                  className={inputClass}
+                />
                 <button
+                  type="button"
                   onClick={() => void handleAddCategory()}
-                  className="h-10 shrink-0 rounded bg-primary px-4 font-semibold text-white"
+                  className="h-10 shrink-0 rounded-md bg-primary px-4 font-semibold text-white"
                 >
                   Add
                 </button>

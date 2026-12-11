@@ -7,11 +7,23 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'crypto';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'fs';
-import { join } from 'path';
 import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'fs';
+import { extname, join } from 'path';
+import {
+  ACTIVE_ENQUIRY_STATUSES,
   FileCategory,
   FileVisibility,
+  MAX_ACTIVE_ENQUIRIES_PER_CUSTOMER,
   UploadStatus,
   UserRole,
 } from '../common/enums/domain.enums';
@@ -19,7 +31,13 @@ import { AuthenticatedUser } from '../common/interfaces/authenticated-user.inter
 import { PrismaService } from '../database/prisma.service';
 import { ConfirmUploadDto } from './dto/confirm-upload.dto';
 import { PresignUploadDto } from './dto/presign-upload.dto';
-import { createR2PresignedUrl, headR2Object, R2Credentials } from './r2-signer.util';
+import {
+  createR2PresignedUrl,
+  deleteR2Object,
+  headR2Object,
+  R2Credentials,
+  readR2ObjectRange,
+} from './r2-signer.util';
 
 const CATEGORY_RULES: Record<
   FileCategory,
@@ -58,40 +76,80 @@ const CATEGORY_RULES: Record<
     allowedMimes: new Set(['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml']),
     prefix: 'public/design-previews',
   },
+  [FileCategory.CATEGORY_IMAGE]: {
+    adminOnly: true,
+    visibility: FileVisibility.PUBLIC,
+    maxBytes: 5 * 1024 * 1024,
+    allowedMimes: new Set(['image/png', 'image/jpeg', 'image/webp']),
+    prefix: 'public/categories',
+  },
+  [FileCategory.BANNER_IMAGE]: {
+    adminOnly: true,
+    visibility: FileVisibility.PUBLIC,
+    maxBytes: 5 * 1024 * 1024,
+    allowedMimes: new Set(['image/png', 'image/jpeg', 'image/webp']),
+    prefix: 'public/banners',
+  },
   [FileCategory.CUSTOMER_ARTWORK]: {
     adminOnly: false,
     visibility: FileVisibility.PRIVATE,
-    maxBytes: 15 * 1024 * 1024,
-    allowedMimes: new Set([
-      'image/png',
-      'image/jpeg',
-      'image/webp',
-      'image/svg+xml',
-      'application/pdf',
-    ]),
+    maxBytes: 5 * 1024 * 1024,
+    allowedMimes: new Set(['image/png', 'image/jpeg', 'image/webp', 'application/pdf']),
     prefix: 'private/customer-artwork',
   },
   [FileCategory.CUSTOMIZATION_PREVIEW]: {
     adminOnly: false,
     visibility: FileVisibility.PRIVATE,
-    maxBytes: 5 * 1024 * 1024,
+    maxBytes: 2 * 1024 * 1024,
     allowedMimes: new Set(['image/png', 'image/jpeg', 'image/webp']),
     prefix: 'private/customization-previews',
   },
   [FileCategory.MESSAGE_ATTACHMENT]: {
     adminOnly: false,
     visibility: FileVisibility.PRIVATE,
-    maxBytes: 15 * 1024 * 1024,
-    allowedMimes: new Set([
-      'image/png',
-      'image/jpeg',
-      'image/webp',
-      'image/svg+xml',
-      'application/pdf',
-    ]),
+    maxBytes: 2 * 1024 * 1024,
+    allowedMimes: new Set(['image/png', 'image/jpeg', 'image/webp', 'application/pdf']),
     prefix: 'private/message-attachments',
   },
 };
+
+const ALLOWED_EXTENSIONS_BY_MIME: Record<string, Set<string>> = {
+  'image/png': new Set(['.png']),
+  'image/jpeg': new Set(['.jpg', '.jpeg', '.jfif']),
+  'image/webp': new Set(['.webp']),
+  'image/svg+xml': new Set(['.svg']),
+  'application/pdf': new Set(['.pdf']),
+};
+
+function matchesFileMagicBytes(mime: string, header: Buffer): boolean {
+  if (mime === 'image/png') {
+    return (
+      header.length >= 8 &&
+      header[0] === 0x89 &&
+      header[1] === 0x50 &&
+      header[2] === 0x4e &&
+      header[3] === 0x47 &&
+      header[4] === 0x0d &&
+      header[5] === 0x0a &&
+      header[6] === 0x1a &&
+      header[7] === 0x0a
+    );
+  }
+  if (mime === 'image/jpeg') {
+    return header.length >= 3 && header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff;
+  }
+  if (mime === 'image/webp') {
+    return (
+      header.length >= 12 &&
+      header.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      header.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+  if (mime === 'application/pdf') {
+    return header.length >= 5 && header.subarray(0, 5).toString('ascii') === '%PDF-';
+  }
+  return true;
+}
 
 const MIME_TO_EXT: Record<string, string> = {
   'image/png': 'png',
@@ -169,12 +227,51 @@ export class UploadsService {
 
     const mime = dto.mimeType.trim().toLowerCase();
     if (!rule.allowedMimes.has(mime)) {
-      throw new BadRequestException(`Unsupported MIME type "${mime}" for ${dto.category}`);
-    }
-    if (dto.size > rule.maxBytes) {
       throw new BadRequestException(
-        `File exceeds maximum allowed size of ${Math.round(rule.maxBytes / (1024 * 1024))} MB`,
+        `Unsupported file format "${mime}". Allowed formats: PNG, JPG, WebP, or PDF`,
       );
+    }
+    const extLower = extname(dto.originalFilename.trim()).toLowerCase();
+    const expectedExts = ALLOWED_EXTENSIONS_BY_MIME[mime];
+    if (expectedExts && extLower && !expectedExts.has(extLower)) {
+      throw new BadRequestException(
+        `File extension "${extLower}" does not match declared type "${mime}"`,
+      );
+    }
+    if (dto.size <= 0 || dto.size > rule.maxBytes) {
+      throw new BadRequestException(
+        `File size must be under ${Math.round(rule.maxBytes / (1024 * 1024))} MB`,
+      );
+    }
+
+    if (user.role !== UserRole.ADMIN) {
+      if (dto.category === FileCategory.CUSTOMER_ARTWORK) {
+        const activeEnquiries = await this.prisma.enquiry.count({
+          where: {
+            customerId: user.id,
+            status: { in: ACTIVE_ENQUIRY_STATUSES },
+          },
+        });
+        if (activeEnquiries >= MAX_ACTIVE_ENQUIRIES_PER_CUSTOMER) {
+          throw new BadRequestException(
+            `You have reached the maximum of ${MAX_ACTIVE_ENQUIRIES_PER_CUSTOMER} active enquiries. Complete or resolve an existing enquiry before uploading new artwork.`,
+          );
+        }
+      }
+
+      const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      const pendingUploads = await this.prisma.fileAsset.count({
+        where: {
+          ownerId: user.id,
+          uploadStatus: UploadStatus.PENDING,
+          createdAt: { gte: dayAgo },
+        },
+      });
+      if (pendingUploads >= 15) {
+        throw new BadRequestException(
+          'Too many pending unconfirmed uploads. Please submit your enquiry or try again later.',
+        );
+      }
     }
 
     const ext = MIME_TO_EXT[mime] ?? 'bin';
@@ -239,6 +336,30 @@ export class UploadsService {
       throw new ForbiddenException('You do not own this upload asset');
     }
 
+    const rule = CATEGORY_RULES[asset.category as FileCategory];
+    const maxBytes = rule?.maxBytes ?? 5 * 1024 * 1024;
+    let verifiedSize = asset.size;
+
+    const failAndDiscard = async (message: string, r2Creds?: R2Credentials | null, localPath?: string) => {
+      if (r2Creds) {
+        await deleteR2Object(r2Creds, asset.objectKey);
+      }
+      if (localPath && existsSync(localPath)) {
+        try {
+          unlinkSync(localPath);
+        } catch {
+          // ignore local cleanup failure
+        }
+      }
+      await this.prisma.fileAsset
+        .update({
+          where: { id: asset.id },
+          data: { uploadStatus: UploadStatus.FAILED },
+        })
+        .catch(() => undefined);
+      throw new BadRequestException(message);
+    };
+
     if (asset.storageProvider === 'CLOUDFLARE_R2') {
       const r2 = this.getR2Config(asset.bucket);
       if (!r2) {
@@ -248,20 +369,50 @@ export class UploadsService {
       if (!head.exists) {
         throw new BadRequestException('Uploaded object was not found in Cloudflare R2');
       }
+      if (!head.contentLength || head.contentLength <= 0 || head.contentLength > maxBytes) {
+        await failAndDiscard(
+          `Uploaded file exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB storage limit`,
+          r2,
+        );
+      }
+      verifiedSize = head.contentLength!;
+      const header = await readR2ObjectRange(r2, asset.objectKey, 0, 15);
+      if (header && !matchesFileMagicBytes(asset.mimeType, header)) {
+        await failAndDiscard(
+          'Uploaded file content does not match an allowed PNG, JPG, WebP, or PDF file',
+          r2,
+        );
+      }
     } else {
       const localPath = join(this.localDir, asset.id);
       if (!existsSync(localPath)) {
         throw new BadRequestException('Uploaded file was not found in local dev storage');
       }
       const stats = statSync(localPath);
-      if (stats.size <= 0) {
-        throw new BadRequestException('Uploaded file is empty');
+      if (stats.size <= 0 || stats.size > maxBytes) {
+        await failAndDiscard(
+          `Uploaded file exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB storage limit`,
+          null,
+          localPath,
+        );
+      }
+      verifiedSize = stats.size;
+      const fd = openSync(localPath, 'r');
+      const header = Buffer.alloc(16);
+      const bytesRead = readSync(fd, header, 0, 16, 0);
+      closeSync(fd);
+      if (!matchesFileMagicBytes(asset.mimeType, header.subarray(0, bytesRead))) {
+        await failAndDiscard(
+          'Uploaded file content does not match an allowed PNG, JPG, WebP, or PDF file',
+          null,
+          localPath,
+        );
       }
     }
 
     return this.prisma.fileAsset.update({
       where: { id: asset.id },
-      data: { uploadStatus: UploadStatus.UPLOADED },
+      data: { uploadStatus: UploadStatus.UPLOADED, size: verifiedSize },
       select: {
         id: true,
         category: true,

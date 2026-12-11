@@ -24,7 +24,12 @@ describe('EnquiriesService', () => {
     fileAsset: { findMany: jest.Mock };
     productVariant: { findFirst: jest.Mock };
     product: { findFirst: jest.Mock };
-    enquiry: { create: jest.Mock; findUniqueOrThrow: jest.Mock; findFirst: jest.Mock };
+    enquiry: {
+      create: jest.Mock;
+      findUniqueOrThrow: jest.Mock;
+      findFirst: jest.Mock;
+      count: jest.Mock;
+    };
     enquiryItem: { create: jest.Mock };
     artworkAsset: { create: jest.Mock; findUnique: jest.Mock; update: jest.Mock };
     enquiryDesignPlacement: { create: jest.Mock };
@@ -44,6 +49,7 @@ describe('EnquiriesService', () => {
         create: jest.fn(),
         findUniqueOrThrow: jest.fn(),
         findFirst: jest.fn(),
+        count: jest.fn().mockResolvedValue(0),
       },
       enquiryItem: { create: jest.fn() },
       artworkAsset: { create: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
@@ -206,5 +212,39 @@ describe('EnquiriesService', () => {
       expect.objectContaining({ action: 'ARTWORK_REVIEWED', entityId: 'art-1' }),
       prisma,
     );
+  });
+
+  it('blocks customers with 5 or more active enquiries from creating a new enquiry', async () => {
+    prisma.enquiry.count.mockResolvedValueOnce(5);
+    const user = {
+      id: 'cust-1',
+      name: 'Aarav',
+      email: 'u@example.com',
+      role: UserRole.CUSTOMER,
+      adminSubRole: null,
+    };
+
+    await expect(
+      service.createEnquiry(user, {
+        enquiryType: EnquiryType.CUSTOM_DESIGN,
+        contactName: 'Aarav',
+        contactEmail: 'u@example.com',
+        rightsConfirmed: true,
+        artworkAssets: [{ originalFileAssetId: 'file-1' }],
+        items: [
+          {
+            productId: 'prod-1',
+            quantity: 5,
+            placements: [
+              {
+                artworkFileAssetId: 'file-1',
+                printZoneId: 'zone-1',
+                printSizeId: 'size-1',
+              },
+            ],
+          },
+        ],
+      }),
+    ).rejects.toThrow(BadRequestException);
   });
 });

@@ -86,23 +86,29 @@ export function createR2PresignedUrl(
   return `https://${host}${canonicalUri}?${sortedQuery}&X-Amz-Signature=${signature}`;
 }
 
-export async function headR2Object(
+async function signedR2Fetch(
   creds: R2Credentials,
+  method: 'HEAD' | 'GET' | 'DELETE',
   objectKey: string,
-): Promise<{ exists: boolean; contentLength?: number; contentType?: string }> {
+  extraHeaders: Record<string, string> = {},
+): Promise<Response> {
   const host = `${creds.accountId}.r2.cloudflarestorage.com`;
   const { amzDate, dateStamp } = formatAmzDate(new Date());
   const credentialScope = `${dateStamp}/auto/s3/aws4_request`;
   const canonicalUri = `/${encodeURIComponent(creds.bucketName)}/${encodeR2Path(objectKey)}`;
 
-  const canonicalHeaders =
-    `host:${host}\n` +
-    `x-amz-content-sha256:${EMPTY_SHA256}\n` +
-    `x-amz-date:${amzDate}\n`;
-  const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
+  const headerPairs: Array<[string, string]> = [
+    ['host', host] as [string, string],
+    ['x-amz-content-sha256', EMPTY_SHA256] as [string, string],
+    ['x-amz-date', amzDate] as [string, string],
+    ...Object.entries(extraHeaders).map(([k, v]): [string, string] => [k.toLowerCase(), v.trim()]),
+  ].sort(([a], [b]) => a.localeCompare(b));
+
+  const canonicalHeaders = headerPairs.map(([k, v]) => `${k}:${v}\n`).join('');
+  const signedHeaders = headerPairs.map(([k]) => k).join(';');
 
   const canonicalRequest = [
-    'HEAD',
+    method,
     canonicalUri,
     '',
     canonicalHeaders,
@@ -124,16 +130,25 @@ export async function headR2Object(
     `AWS4-HMAC-SHA256 Credential=${creds.accessKeyId}/${credentialScope}, ` +
     `SignedHeaders=${signedHeaders}, Signature=${signature}`;
 
-  const response = await fetch(`https://${host}${canonicalUri}`, {
-    method: 'HEAD',
-    headers: {
-      Host: host,
-      'x-amz-content-sha256': EMPTY_SHA256,
-      'x-amz-date': amzDate,
-      Authorization: authorization,
-    },
-  });
+  const fetchHeaders: Record<string, string> = {
+    Host: host,
+    'x-amz-content-sha256': EMPTY_SHA256,
+    'x-amz-date': amzDate,
+    Authorization: authorization,
+    ...extraHeaders,
+  };
 
+  return fetch(`https://${host}${canonicalUri}`, {
+    method,
+    headers: fetchHeaders,
+  });
+}
+
+export async function headR2Object(
+  creds: R2Credentials,
+  objectKey: string,
+): Promise<{ exists: boolean; contentLength?: number; contentType?: string }> {
+  const response = await signedR2Fetch(creds, 'HEAD', objectKey);
   if (!response.ok) {
     return { exists: false };
   }
@@ -144,4 +159,23 @@ export async function headR2Object(
     contentLength: lenHeader ? parseInt(lenHeader, 10) : undefined,
     contentType: response.headers.get('content-type') ?? undefined,
   };
+}
+
+export async function readR2ObjectRange(
+  creds: R2Credentials,
+  objectKey: string,
+  start = 0,
+  end = 15,
+): Promise<Buffer | null> {
+  const response = await signedR2Fetch(creds, 'GET', objectKey, {
+    Range: `bytes=${start}-${end}`,
+  });
+  if (!response.ok) {
+    return null;
+  }
+  return Buffer.from(await response.arrayBuffer());
+}
+
+export async function deleteR2Object(creds: R2Credentials, objectKey: string): Promise<void> {
+  await signedR2Fetch(creds, 'DELETE', objectKey).catch(() => undefined);
 }

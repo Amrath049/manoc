@@ -3,6 +3,8 @@ import { ApiError } from '../lib/api';
 import { formatInr } from '../lib/catalog';
 import {
   acceptQuotationOnServer,
+  countActiveEnquiries,
+  CUSTOMER_UPLOAD_ACCEPT,
   CustomerEnquiryDetail,
   CustomerEnquirySummary,
   CustomerMessage,
@@ -10,9 +12,12 @@ import {
   fetchConversationMessages,
   fetchEnquiryDetail,
   getCustomerSignedAssetUrl,
+  MAX_ACTIVE_ENQUIRIES,
+  MAX_CHAT_ATTACHMENTS,
   rejectQuotationOnServer,
   sendConversationMessage,
   uploadCustomerAsset,
+  validateCustomerUploadFile,
 } from '../lib/enquiries';
 
 const button =
@@ -147,6 +152,30 @@ export function ServerEnquiriesWorkspace({
     }
   }
 
+  const activeEnquiryCount = countActiveEnquiries(summaries);
+  const atEnquiryLimit = activeEnquiryCount >= MAX_ACTIVE_ENQUIRIES;
+  const isClosedEnquiry =
+    detail != null && ['REJECTED', 'CONVERTED', 'CANCELLED'].includes(detail.status);
+  const customerAttachmentCount = messages.filter(
+    (m) => m.sender.role !== 'ADMIN' && Boolean(m.fileAsset),
+  ).length;
+  const atChatAttachmentLimit = customerAttachmentCount >= MAX_CHAT_ATTACHMENTS;
+
+  async function handleSelectAttachment(file: File | null) {
+    if (!file) {
+      setAttachment(null);
+      return;
+    }
+    const errMsg = await validateCustomerUploadFile(file, 'MESSAGE_ATTACHMENT');
+    if (errMsg) {
+      setError(errMsg);
+      setAttachment(null);
+      return;
+    }
+    setError('');
+    setAttachment(file);
+  }
+
   async function handleSendMessage(e: React.FormEvent) {
     e.preventDefault();
     if (!detail?.conversation?.id || !replyText.trim()) return;
@@ -178,12 +207,21 @@ export function ServerEnquiriesWorkspace({
           <p className="mt-4 text-sm leading-7 text-stone-600">
             Track your custom briefs, review versioned quotations, and convert accepted quotes into COD orders.
           </p>
+          <p className="mt-2 text-xs font-medium text-stone-700">
+            Active enquiries: {activeEnquiryCount} / {MAX_ACTIVE_ENQUIRIES}
+            {atEnquiryLimit ? ' — limit reached until an active enquiry is completed, rejected, or cancelled.' : ''}
+          </p>
         </div>
         <div className="flex flex-wrap gap-3">
           <button onClick={() => void onRefreshList()} className={secondaryButton}>
             Refresh
           </button>
-          <button onClick={onNewEnquiry} className={button}>
+          <button
+            disabled={atEnquiryLimit}
+            onClick={onNewEnquiry}
+            title={atEnquiryLimit ? `Maximum ${MAX_ACTIVE_ENQUIRIES} active enquiries allowed` : undefined}
+            className={`${button} disabled:cursor-not-allowed disabled:bg-stone-400`}
+          >
             New enquiry
           </button>
         </div>
@@ -493,11 +531,39 @@ export function ServerEnquiriesWorkspace({
                     className="w-full border border-stone-300 bg-transparent p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-600"
                   />
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <input
-                      type="file"
-                      onChange={(e) => setAttachment(e.target.files?.[0] ?? null)}
-                      className="text-xs text-stone-600"
-                    />
+                    <div className="space-y-1">
+                      <input
+                        type="file"
+                        accept={CUSTOMER_UPLOAD_ACCEPT}
+                        disabled={busyAction || isClosedEnquiry || atChatAttachmentLimit}
+                        onChange={(e) => {
+                          void handleSelectAttachment(e.target.files?.[0] ?? null);
+                          e.target.value = '';
+                        }}
+                        className="text-xs text-stone-600 disabled:cursor-not-allowed disabled:opacity-50"
+                      />
+                      {attachment && (
+                        <div className="flex items-center gap-3 text-xs text-stone-700">
+                          <span>
+                            Selected: <strong>{attachment.name}</strong> ({(attachment.size / 1024).toFixed(0)} KB)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setAttachment(null)}
+                            className="underline"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      )}
+                      <p className="text-[11px] text-stone-500">
+                        {isClosedEnquiry
+                          ? 'File attachments are closed for completed or rejected enquiries.'
+                          : atChatAttachmentLimit
+                            ? `Attachment limit reached (${customerAttachmentCount}/${MAX_CHAT_ATTACHMENTS} files in this chat).`
+                            : `PNG, JPG, WebP or PDF · max 2 MB · ${customerAttachmentCount}/${MAX_CHAT_ATTACHMENTS} attachments used`}
+                      </p>
+                    </div>
                     <button disabled={busyAction || !replyText.trim()} className={secondaryButton}>
                       Send message
                     </button>

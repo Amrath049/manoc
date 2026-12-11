@@ -12,7 +12,53 @@ const ADMIN_SETTING_KEYS = [
   'contact_details',
   'tax',
   'notifications',
+  'homepage_banner',
 ] as const;
+
+const DEFAULT_HOMEPAGE_BANNER = {
+  announcementText: 'Made for everyday. Made to be yours.',
+  announcementRightText: 'Free shipping on orders ₹2,000+',
+  heroEyebrow: 'THE EVERYDAY COLLECTION',
+  heroHeadingLine1: 'Everyday pieces.',
+  heroHeadingItalic: 'Uniquely you.',
+  heroSubtitle:
+    'Original fashion. Personal prints. Discover your next favourite tee, or bring your own artwork to life.',
+  heroCtaLabel: 'Shop Collection',
+  heroImageUrl: '/images/manoc-printed-campaign.png',
+  heroImageAssetId: null as string | null,
+  heroBadgeText: 'WEAR YOUR POINT OF VIEW.',
+};
+
+function readBannerText(raw: Record<string, unknown>, key: keyof typeof DEFAULT_HOMEPAGE_BANNER): string {
+  const value = raw[key];
+  if (typeof value === 'string') return value;
+  return String(DEFAULT_HOMEPAGE_BANNER[key] ?? '');
+}
+
+function normalizeHomepageBanner(raw?: Record<string, unknown>) {
+  const source = raw ?? {};
+  const imageAssetId =
+    typeof source.heroImageAssetId === 'string' && source.heroImageAssetId.trim()
+      ? source.heroImageAssetId.trim()
+      : null;
+  const rawImageUrl =
+    typeof source.heroImageUrl === 'string' && source.heroImageUrl.trim()
+      ? source.heroImageUrl.trim()
+      : DEFAULT_HOMEPAGE_BANNER.heroImageUrl;
+
+  return {
+    announcementText: readBannerText(source, 'announcementText'),
+    announcementRightText: readBannerText(source, 'announcementRightText'),
+    heroEyebrow: readBannerText(source, 'heroEyebrow'),
+    heroHeadingLine1: readBannerText(source, 'heroHeadingLine1'),
+    heroHeadingItalic: readBannerText(source, 'heroHeadingItalic'),
+    heroSubtitle: readBannerText(source, 'heroSubtitle'),
+    heroCtaLabel: readBannerText(source, 'heroCtaLabel'),
+    heroImageUrl: rawImageUrl,
+    heroImageAssetId: imageAssetId,
+    heroBadgeText: readBannerText(source, 'heroBadgeText'),
+  };
+}
 
 @Injectable()
 export class SettingsService {
@@ -26,7 +72,7 @@ export class SettingsService {
     const compute = async () => {
       const rows = await this.prisma.systemSetting.findMany({
         where: {
-          key: { in: ['shipping', 'cod', 'contact_details', 'general'] },
+          key: { in: ['shipping', 'cod', 'contact_details', 'general', 'homepage_banner'] },
         },
       });
 
@@ -35,6 +81,7 @@ export class SettingsService {
       const cod = (map.cod ?? {}) as Record<string, unknown>;
       const contact = (map.contact_details ?? {}) as Record<string, unknown>;
       const general = (map.general ?? {}) as Record<string, unknown>;
+      const homepage = normalizeHomepageBanner((map.homepage_banner ?? {}) as Record<string, unknown>);
 
       return {
         currency: typeof general.currency === 'string' ? general.currency : 'INR',
@@ -53,6 +100,7 @@ export class SettingsService {
           supportEmail: String(contact.supportEmail ?? ''),
           businessHours: String(contact.businessHours ?? ''),
         },
+        homepage,
       };
     };
 
@@ -88,6 +136,7 @@ export class SettingsService {
         enquiryAlerts: true,
         lowStockAlerts: true,
       },
+      homepage_banner: normalizeHomepageBanner(map.homepage_banner),
     };
   }
 

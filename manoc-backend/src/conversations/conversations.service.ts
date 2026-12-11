@@ -6,7 +6,10 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
+  ACTIVE_ENQUIRY_STATUSES,
+  ConversationStatus,
   FileCategory,
+  MAX_CHAT_ATTACHMENTS_PER_CONVERSATION,
   MessageType,
   UploadStatus,
   UserRole,
@@ -164,7 +167,7 @@ export class ConversationsService {
   }
 
   async sendMessage(conversationId: string, user: AuthenticatedUser, dto: SendMessageDto) {
-    await this.assertConversationAccess(conversationId, user);
+    const conversation = await this.assertConversationAccess(conversationId, user);
 
     if (dto.fileAssetId) {
       const asset = await this.prisma.fileAsset.findUnique({
@@ -179,8 +182,34 @@ export class ConversationsService {
       ) {
         throw new BadRequestException('Invalid file category for message attachment');
       }
-      if (user.role !== UserRole.ADMIN && asset.ownerId !== user.id) {
-        throw new ForbiddenException('You do not own this attachment');
+      if (user.role !== UserRole.ADMIN) {
+        if (asset.ownerId !== user.id) {
+          throw new ForbiddenException('You do not own this attachment');
+        }
+        if (
+          conversation.status === ConversationStatus.CLOSED ||
+          (conversation.enquiry && !ACTIVE_ENQUIRY_STATUSES.includes(conversation.enquiry.status))
+        ) {
+          throw new BadRequestException(
+            'Attachments are closed for completed, rejected, or cancelled enquiries',
+          );
+        }
+        const maxChatBytes = 2 * 1024 * 1024;
+        if (asset.size > maxChatBytes) {
+          throw new BadRequestException('Chat attachments cannot exceed 2 MB');
+        }
+        const customerAttachmentCount = await this.prisma.message.count({
+          where: {
+            conversationId,
+            senderId: user.id,
+            fileAssetId: { not: null },
+          },
+        });
+        if (customerAttachmentCount >= MAX_CHAT_ATTACHMENTS_PER_CONVERSATION) {
+          throw new BadRequestException(
+            `Maximum of ${MAX_CHAT_ATTACHMENTS_PER_CONVERSATION} attachments allowed per enquiry conversation`,
+          );
+        }
       }
     }
 

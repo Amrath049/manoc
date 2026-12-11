@@ -24,10 +24,110 @@ export interface UploadedCustomerAsset {
   publicUrl: string | null;
 }
 
+export const MAX_ACTIVE_ENQUIRIES = 5;
+export const MAX_CHAT_ATTACHMENTS = 10;
+export const MAX_ARTWORK_UPLOAD_BYTES = 5 * 1024 * 1024;
+export const MAX_CHAT_ATTACHMENT_BYTES = 2 * 1024 * 1024;
+export const CUSTOMER_UPLOAD_ACCEPT =
+  '.png,.jpg,.jpeg,.jfif,.webp,.pdf,image/png,image/jpeg,image/webp,application/pdf';
+
+const ALLOWED_CUSTOMER_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'application/pdf',
+]);
+
+const ALLOWED_EXT_BY_MIME: Record<string, string[]> = {
+  'image/png': ['.png'],
+  'image/jpeg': ['.jpg', '.jpeg', '.jfif'],
+  'image/webp': ['.webp'],
+  'application/pdf': ['.pdf'],
+};
+
+export const ACTIVE_ENQUIRY_STATUSES = new Set([
+  'SUBMITTED',
+  'UNDER_REVIEW',
+  'NEEDS_INFORMATION',
+  'QUOTATION_SENT',
+  'ACCEPTED',
+]);
+
+export function countActiveEnquiries(summaries: Array<{ status: string }>): number {
+  return summaries.filter((e) => ACTIVE_ENQUIRY_STATUSES.has(e.status)).length;
+}
+
+async function hasValidFileHeader(file: File, mime: string): Promise<boolean> {
+  try {
+    const bytes = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+    if (mime === 'image/png') {
+      return (
+        bytes.length >= 8 &&
+        bytes[0] === 0x89 &&
+        bytes[1] === 0x50 &&
+        bytes[2] === 0x4e &&
+        bytes[3] === 0x47
+      );
+    }
+    if (mime === 'image/jpeg') {
+      return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    }
+    if (mime === 'image/webp') {
+      const riff = String.fromCharCode(...bytes.slice(0, 4));
+      const webp = String.fromCharCode(...bytes.slice(8, 12));
+      return bytes.length >= 12 && riff === 'RIFF' && webp === 'WEBP';
+    }
+    if (mime === 'application/pdf') {
+      return bytes.length >= 5 && String.fromCharCode(...bytes.slice(0, 5)) === '%PDF-';
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export async function validateCustomerUploadFile(
+  file: File,
+  category: 'CUSTOMER_ARTWORK' | 'MESSAGE_ATTACHMENT',
+): Promise<string | null> {
+  const maxBytes =
+    category === 'MESSAGE_ATTACHMENT' ? MAX_CHAT_ATTACHMENT_BYTES : MAX_ARTWORK_UPLOAD_BYTES;
+  const maxMb = Math.round(maxBytes / (1024 * 1024));
+  const mime = (file.type || '').toLowerCase();
+
+  if (!ALLOWED_CUSTOMER_MIMES.has(mime)) {
+    return `"${file.name}" is not a supported format. Only PNG, JPG, WebP, or PDF files are allowed.`;
+  }
+
+  const lowerName = file.name.toLowerCase();
+  const dotIdx = lowerName.lastIndexOf('.');
+  const ext = dotIdx >= 0 ? lowerName.slice(dotIdx) : '';
+  const expectedExts = ALLOWED_EXT_BY_MIME[mime] ?? [];
+  if (ext && !expectedExts.includes(ext)) {
+    return `"${file.name}" extension does not match its file type (${mime}).`;
+  }
+
+  if (file.size <= 0 || file.size > maxBytes) {
+    return `"${file.name}" exceeds the ${maxMb} MB file size limit.`;
+  }
+
+  const validHeader = await hasValidFileHeader(file, mime);
+  if (!validHeader) {
+    return `"${file.name}" does not appear to be a valid ${mime === 'application/pdf' ? 'PDF' : 'image'} file.`;
+  }
+
+  return null;
+}
+
 export async function uploadCustomerAsset(
   file: File,
   category: 'CUSTOMER_ARTWORK' | 'MESSAGE_ATTACHMENT',
 ): Promise<UploadedCustomerAsset> {
+  const validationError = await validateCustomerUploadFile(file, category);
+  if (validationError) {
+    throw new Error(validationError);
+  }
+
   const presign = await apiRequest<{
     assetId: string;
     storageProvider: string;

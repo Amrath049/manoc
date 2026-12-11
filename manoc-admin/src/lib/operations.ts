@@ -547,6 +547,19 @@ export function updateAdminTeamUser(
   }).then((r) => r.data);
 }
 
+export interface HomepageBannerSettings {
+  announcementText: string;
+  announcementRightText: string;
+  heroEyebrow: string;
+  heroHeadingLine1: string;
+  heroHeadingItalic: string;
+  heroSubtitle: string;
+  heroCtaLabel: string;
+  heroImageUrl: string;
+  heroImageAssetId: string | null;
+  heroBadgeText: string;
+}
+
 export function fetchAdminSettings() {
   return apiRequest<{
     general: Record<string, unknown>;
@@ -555,6 +568,7 @@ export function fetchAdminSettings() {
     contact_details: Record<string, unknown>;
     tax: Record<string, unknown>;
     notifications: Record<string, unknown>;
+    homepage_banner?: HomepageBannerSettings;
   }>('/admin/settings').then((r) => r.data);
 }
 

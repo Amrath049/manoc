@@ -1,17 +1,25 @@
+import { BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { FileCategory, UserRole } from '../common/enums/domain.enums';
 import { UploadsService } from './uploads.service';
 
-describe('UploadsService R2 credential routing', () => {
+describe('UploadsService R2 credential routing & restrictions', () => {
   const prismaMock = {
     fileAsset: {
       create: jest.fn().mockResolvedValue({}),
       findUnique: jest.fn(),
+      count: jest.fn().mockResolvedValue(0),
+      update: jest.fn(),
+    },
+    enquiry: {
+      count: jest.fn().mockResolvedValue(0),
     },
   };
 
   beforeEach(() => {
     jest.clearAllMocks();
+    prismaMock.fileAsset.count.mockResolvedValue(0);
+    prismaMock.enquiry.count.mockResolvedValue(0);
   });
 
   function makeService(overrides: Record<string, string>) {
@@ -106,5 +114,80 @@ describe('UploadsService R2 credential routing', () => {
     const parsed = new URL(result.uploadUrl);
     expect(parsed.pathname).toContain('/manoc-private/');
     expect(parsed.searchParams.get('X-Amz-Credential')).toContain('pub-key-123/');
+  });
+
+  it('rejects unsupported formats, mismatched extensions, oversized files, and >=5 active enquiries', async () => {
+    const service = makeService({});
+    const customer = {
+      id: 'cust-1',
+      email: 'c@example.com',
+      name: 'Customer',
+      role: UserRole.CUSTOMER,
+      adminSubRole: null,
+    };
+
+    await expect(
+      service.presign(customer, {
+        category: FileCategory.CUSTOMER_ARTWORK,
+        originalFilename: 'logo.svg',
+        mimeType: 'image/svg+xml',
+        size: 1024,
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      service.presign(customer, {
+        category: FileCategory.MESSAGE_ATTACHMENT,
+        originalFilename: 'photo.exe',
+        mimeType: 'image/jpeg',
+        size: 1024,
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      service.presign(customer, {
+        category: FileCategory.MESSAGE_ATTACHMENT,
+        originalFilename: 'scan.pdf',
+        mimeType: 'application/pdf',
+        size: 3 * 1024 * 1024,
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    prismaMock.enquiry.count.mockResolvedValueOnce(5);
+    await expect(
+      service.presign(customer, {
+        category: FileCategory.CUSTOMER_ARTWORK,
+        originalFilename: 'design.png',
+        mimeType: 'image/png',
+        size: 512 * 1024,
+      }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('allows admin CATEGORY_IMAGE and BANNER_IMAGE uploads to public bucket', async () => {
+    const service = makeService({});
+    const admin = {
+      id: 'admin-1',
+      email: 'a@example.com',
+      name: 'Admin',
+      role: UserRole.ADMIN,
+      adminSubRole: 'OWNER',
+    };
+
+    const catResult = await service.presign(admin, {
+      category: FileCategory.CATEGORY_IMAGE,
+      originalFilename: 'tshirts.webp',
+      mimeType: 'image/webp',
+      size: 2048,
+    });
+    expect(new URL(catResult.uploadUrl).pathname).toContain('/manoc-assets/public/categories/admin-1/');
+
+    const bannerResult = await service.presign(admin, {
+      category: FileCategory.BANNER_IMAGE,
+      originalFilename: 'hero.jpg',
+      mimeType: 'image/jpeg',
+      size: 4096,
+    });
+    expect(new URL(bannerResult.uploadUrl).pathname).toContain('/manoc-assets/public/banners/admin-1/');
   });
 });

@@ -17,7 +17,7 @@ describe('ConversationsService', () => {
   let service: ConversationsService;
   let prisma: {
     conversation: { findUnique: jest.Mock; update: jest.Mock };
-    message: { findMany: jest.Mock; updateMany: jest.Mock; create: jest.Mock };
+    message: { findMany: jest.Mock; updateMany: jest.Mock; create: jest.Mock; count: jest.Mock };
     fileAsset: { findUnique: jest.Mock };
     $transaction: jest.Mock;
   };
@@ -29,6 +29,7 @@ describe('ConversationsService', () => {
         findMany: jest.fn().mockResolvedValue([]),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         create: jest.fn(),
+        count: jest.fn().mockResolvedValue(0),
       },
       fileAsset: { findUnique: jest.fn() },
       $transaction: jest.fn(async (cb) => cb(prisma)),
@@ -133,5 +134,48 @@ describe('ConversationsService', () => {
         { content: 'Check this', fileAssetId: 'file-2' },
       ),
     ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('rejects oversized chat attachments and blocks uploads past 10 attachments per conversation', async () => {
+    const customer = {
+      id: 'user-1',
+      name: 'Aarav',
+      email: 'aarav@example.com',
+      role: UserRole.CUSTOMER,
+      adminSubRole: null,
+    };
+    prisma.conversation.findUnique.mockResolvedValue({
+      id: 'conv-1',
+      customerId: 'user-1',
+      status: 'OPEN',
+      customer: { id: 'user-1', name: 'Aarav', email: 'aarav@example.com' },
+      enquiry: { id: 'enq-1', enquiryNumber: 'ENQ-1', status: 'SUBMITTED', enquiryType: 'CUSTOM_DESIGN' },
+      order: null,
+    });
+
+    prisma.fileAsset.findUnique.mockResolvedValue({
+      id: 'file-big',
+      ownerId: 'user-1',
+      uploadStatus: UploadStatus.UPLOADED,
+      category: FileCategory.MESSAGE_ATTACHMENT,
+      size: 3 * 1024 * 1024,
+    });
+
+    await expect(
+      service.sendMessage('conv-1', customer, { content: 'Large file', fileAssetId: 'file-big' }),
+    ).rejects.toThrow(BadRequestException);
+
+    prisma.fileAsset.findUnique.mockResolvedValue({
+      id: 'file-ok',
+      ownerId: 'user-1',
+      uploadStatus: UploadStatus.UPLOADED,
+      category: FileCategory.MESSAGE_ATTACHMENT,
+      size: 500 * 1024,
+    });
+    prisma.message.count.mockResolvedValueOnce(10);
+
+    await expect(
+      service.sendMessage('conv-1', customer, { content: '11th attachment', fileAssetId: 'file-ok' }),
+    ).rejects.toThrow(BadRequestException);
   });
 });

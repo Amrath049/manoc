@@ -7,15 +7,20 @@ const ThreeShirtViewer = lazy(() =>
 );
 import { ApiError, apiRequest } from './lib/api';
 import {
+  countActiveEnquiries,
+  CUSTOMER_UPLOAD_ACCEPT,
   CustomerEnquiryDetail,
   CustomerEnquirySummary,
   CustomerQuotation,
+  MAX_ACTIVE_ENQUIRIES,
   convertQuotationToOrderOnServer,
   createEnquiryOnServer,
   fetchMyEnquiries,
   uploadCustomerAsset,
+  validateCustomerUploadFile,
 } from './lib/enquiries';
 import {
+  ApiCategory,
   ApiDesign,
   ApiPrintSizeConfig,
   ApiPrintZoneConfig,
@@ -789,8 +794,10 @@ function CustomStudio({
   productList,
   isAuthenticated,
   authLoading = false,
+  activeEnquiryCount = 0,
   defaultContact,
   onLoginRequired,
+  onViewEnquiries,
   onServerSubmitted,
   onSubmit,
 }: {
@@ -798,11 +805,14 @@ function CustomStudio({
   productList: Product[];
   isAuthenticated: boolean;
   authLoading?: boolean;
+  activeEnquiryCount?: number;
   defaultContact?: { name: string; email: string };
   onLoginRequired: () => void;
+  onViewEnquiries?: () => void;
   onServerSubmitted: (enquiry: CustomerEnquiryDetail) => void;
   onSubmit: (entry: CustomEnquiry) => Promise<void>;
 }) {
+  const enquiryLimitReached = isAuthenticated && activeEnquiryCount >= MAX_ACTIVE_ENQUIRIES;
   const available = productList.filter((p) => p.customisable && p.allowCustomerUploads);
   const [productId, setProductId] = useState(
     () => available.find((p) => p.name === initialProduct)?.id || available[0]?.id || '',
@@ -954,9 +964,19 @@ function CustomStudio({
   }
   async function upload(files: FileList | null, replace?: string) {
     if (!files?.length) return;
+    if (enquiryLimitReached) {
+      setError(`You have reached the maximum of ${MAX_ACTIVE_ENQUIRIES} active enquiries. Complete or resolve an existing enquiry before uploading new artwork.`);
+      return;
+    }
     const chosen = Array.from(files);
     if (artworks.length + chosen.length - (replace ? 1 : 0) > config.maxDesigns) { setError(`This product supports up to ${config.maxDesigns} designs. Remove a design before adding another.`); return; }
-    if (chosen.some(f => !['image/png', 'image/jpeg', 'image/webp', 'application/pdf'].includes(f.type) || f.size > 10 * 1024 * 1024)) { setError('Choose PNG, JPG, WebP or PDF files, each up to 10 MB.'); return; }
+    for (const file of chosen) {
+      const errMsg = await validateCustomerUploadFile(file, 'CUSTOMER_ARTWORK');
+      if (errMsg) {
+        setError(errMsg);
+        return;
+      }
+    }
     setUploading(true); setError('');
     try {
       const loaded = await Promise.all(chosen.map(f => new Promise<Artwork>((resolve, reject) => {
@@ -972,6 +992,10 @@ function CustomStudio({
     if (!contact.name.trim() || !contact.email.trim() || !contact.rights) { setError('Enter your name and email, and confirm your artwork rights.'); return; }
     if (!isAuthenticated) {
       setError('Please sign in to upload private artwork and submit a custom enquiry.');
+      return;
+    }
+    if (enquiryLimitReached) {
+      setError(`You have reached the maximum of ${MAX_ACTIVE_ENQUIRIES} active enquiries. Complete, cancel, or wait for resolution on an existing enquiry before submitting another.`);
       return;
     }
 
@@ -1072,7 +1096,20 @@ function CustomStudio({
   });
   const normalPreviewAngle = ((previewAngle % 360) + 360) % 360;
   return <section className="mx-auto max-w-[1440px] px-5 py-12 md:px-10 lg:px-16">
-    <p className="mb-4 text-xs tracking-[0.18em] text-stone-600">THE MANOC CUSTOM STUDIO</p><div className="flex flex-wrap items-end justify-between gap-5"><div><h1 className="text-4xl font-medium tracking-tight md:text-5xl">Your idea. <span className="font-serif italic font-normal">Made personal.</span></h1><p className="mt-4 max-w-2xl text-sm leading-7 text-stone-600">From a single piece to your whole crew. Build your print brief, one clear step at a time.</p></div><span className="border border-stone-300 px-3 py-2 text-xs">ENQUIRY ONLY · NO PAYMENT</span></div>
+    <p className="mb-4 text-xs tracking-[0.18em] text-stone-600">THE MANOC CUSTOM STUDIO</p><div className="flex flex-wrap items-end justify-between gap-5"><div><h1 className="text-4xl font-medium tracking-tight md:text-5xl">Your idea. <span className="font-serif italic font-normal">Made personal.</span></h1><p className="mt-4 max-w-2xl text-sm leading-7 text-stone-600">From a single piece to your whole crew. Build your print brief, one clear step at a time.</p></div><div className="flex flex-wrap items-center gap-2">{isAuthenticated && <span className={`border px-3 py-2 text-xs ${enquiryLimitReached ? 'border-amber-600 bg-amber-50 text-amber-900 font-medium' : 'border-stone-300 text-stone-700'}`}>ACTIVE ENQUIRIES: {activeEnquiryCount} / {MAX_ACTIVE_ENQUIRIES}</span>}<span className="border border-stone-300 px-3 py-2 text-xs">ENQUIRY ONLY · NO PAYMENT</span></div></div>
+    {enquiryLimitReached && (
+      <div role="alert" className="my-6 flex flex-wrap items-center justify-between gap-4 border border-amber-400 bg-amber-50 p-5 text-sm text-amber-950">
+        <div>
+          <p className="font-medium">Active enquiry limit reached ({activeEnquiryCount}/{MAX_ACTIVE_ENQUIRIES})</p>
+          <p className="mt-1 text-xs leading-6 text-amber-900">Customization and new artwork uploads are blocked until at least one of your active enquiries is completed, rejected, or cancelled.</p>
+        </div>
+        {onViewEnquiries && (
+          <button type="button" onClick={onViewEnquiries} className="min-h-10 bg-stone-900 px-4 text-xs font-medium text-white">
+            View My Enquiries
+          </button>
+        )}
+      </div>
+    )}
     <nav aria-label="Customisation progress" className="my-9 grid grid-cols-3 gap-2 border-y border-stone-200 py-4 md:grid-cols-6">{steps.map((label, index) => <button key={label} onClick={() => { if (index <= step) go(index); else { for (let i = 0; i < index; i++) { const message = validate(i); if (message) { go(i); setError(message); return; } } go(index); } }} aria-current={step === index ? 'step' : undefined} className={`flex min-h-12 items-center gap-2 px-2 text-left text-sm focus-visible:ring-2 ${step === index ? 'bg-[#292d26] text-white' : 'text-stone-600 hover:bg-stone-200'}`}><span className="text-xs">{String(index + 1).padStart(2, '0')}</span>{label}</button>)}</nav>
     <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-14">
       <aside className="min-w-0 lg:sticky lg:top-6">
@@ -1205,8 +1242,8 @@ function CustomStudio({
         {step === 1 && <div><div className="divide-y divide-stone-200 border-y border-stone-200">{product.sizes.map(s => { const enabled = variantStock(product, colour, material, s) > 0; return <label key={s} className="flex min-h-20 items-center justify-between gap-4 py-3 text-sm"><span className={enabled ? 'font-medium' : 'text-stone-600 line-through'}>{s}{!enabled && ' — unavailable'}</span><input aria-label={`Quantity for ${s}`} type="number" min="0" step="1" max="9999" disabled={!enabled} value={quantities[s] || 0} onChange={e => setQuantities({ ...quantities, [s]: Math.max(0, Math.min(9999, Math.floor(Number(e.target.value)) || 0)) })} className="min-h-12 w-24 border border-stone-300 bg-transparent px-3 text-center focus-visible:ring-2 disabled:bg-stone-100" /></label>; })}</div><p aria-live="polite" className="mt-5 flex justify-between text-lg font-medium"><span>Total quantity</span><span>{total} pieces</span></p><p className="mt-4 text-xs leading-6 text-stone-600">Bulk quantities are requests, not reserved stock. Availability will be confirmed with your quote.</p></div>}
         {step === 2 && <div className="grid gap-3 sm:grid-cols-2">{config.zones.map(zone => <button key={zone.name} aria-pressed={!!zones[zone.name]} onClick={() => { toggleZone(zone.name); setSide(zone.side); }} className={`${outline} min-h-20 justify-between ${zones[zone.name] ? 'border-stone-800 bg-stone-100' : ''}`}><span className="text-left">{zone.name}<span className="mt-1 block text-xs text-stone-600">{zone.side} view</span></span><Icon name={zones[zone.name] ? 'check' : 'plus'} /></button>)}</div>}
         {step === 3 && <div className="space-y-6">{Object.keys(zones).map(name => <label key={name} className="block text-sm">{name} — print size *<select className={field} value={zones[name].size} onChange={e => setZones({ ...zones, [name]: { ...zones[name], size: e.target.value } })}><option value="">Choose a print size</option>{config.zones.find(z => z.name === name)?.sizes.map(s => <option key={s}>{s}</option>)}</select></label>)}</div>}
-        {step === 4 && <div className="space-y-6"><label className="block border border-dashed border-stone-400 p-5 text-sm">Add artwork *<input type="file" multiple accept="image/png,image/jpeg,image/webp,application/pdf" disabled={uploading} className="mt-4 min-h-11 w-full text-sm file:mr-3 file:border-0 file:bg-stone-200 file:px-3 file:py-3" onChange={e => { void upload(e.target.files); e.target.value = ''; }} /><span className="mt-3 block text-xs leading-6 text-stone-600">PNG, JPG, WebP or PDF · up to 10 MB per file · {artworks.length}/{config.maxDesigns} designs. Transparent PNG, 300 DPI recommended. PDF files are listed without an image preview.</span></label>{uploading && <p role="status" className="text-sm">Reading artwork…</p>}
-          {artworks.map(art => <div key={art.id} className="flex min-w-0 gap-4 border border-stone-200 p-4">{art.type.startsWith('image/') ? <Photo src={art.data} alt={art.name} className="h-20 w-20 shrink-0 bg-stone-100 object-contain" /> : <span className="flex h-20 w-20 shrink-0 items-center justify-center bg-stone-200 text-sm">PDF</span>}<div className="min-w-0 flex-1"><p className="break-all text-sm font-medium">{art.name}</p><p className="mt-1 text-xs text-stone-600">{(art.bytes / 1024 / 1024).toFixed(2)} MB</p><div className="flex flex-wrap gap-4"><label className="relative flex min-h-11 cursor-pointer items-center text-sm underline">Replace<input aria-label={`Replace ${art.name}`} type="file" accept="image/png,image/jpeg,image/webp,application/pdf" disabled={uploading} className="absolute inset-0 w-full cursor-pointer opacity-0 focus-visible:outline-2" onChange={e => { void upload(e.target.files, art.id); e.target.value = ''; }} /></label><button className="min-h-11 text-sm underline" onClick={() => { setArtworks(old => old.filter(a => a.id !== art.id)); setZones(old => Object.fromEntries(Object.entries(old).map(([n, z]) => [n, { ...z, art: z.art === art.id ? '' : z.art }]))); }}>Remove</button></div></div></div>)}
+        {step === 4 && <div className="space-y-6"><label className="block border border-dashed border-stone-400 p-5 text-sm">Add artwork *<input type="file" multiple accept={CUSTOMER_UPLOAD_ACCEPT} disabled={uploading || enquiryLimitReached} className="mt-4 min-h-11 w-full text-sm file:mr-3 file:border-0 file:bg-stone-200 file:px-3 file:py-3 disabled:cursor-not-allowed disabled:opacity-50" onChange={e => { void upload(e.target.files); e.target.value = ''; }} /><span className="mt-3 block text-xs leading-6 text-stone-600">PNG, JPG, WebP or PDF only · max 5 MB per file · {artworks.length}/{config.maxDesigns} designs. Transparent PNG, 300 DPI recommended.</span></label>{uploading && <p role="status" className="text-sm">Reading artwork…</p>}
+          {artworks.map(art => <div key={art.id} className="flex min-w-0 gap-4 border border-stone-200 p-4">{art.type.startsWith('image/') ? <Photo src={art.data} alt={art.name} className="h-20 w-20 shrink-0 bg-stone-100 object-contain" /> : <span className="flex h-20 w-20 shrink-0 items-center justify-center bg-stone-200 text-sm">PDF</span>}<div className="min-w-0 flex-1"><p className="break-all text-sm font-medium">{art.name}</p><p className="mt-1 text-xs text-stone-600">{(art.bytes / 1024 / 1024).toFixed(2)} MB</p><div className="flex flex-wrap gap-4"><label className="relative flex min-h-11 cursor-pointer items-center text-sm underline">Replace<input aria-label={`Replace ${art.name}`} type="file" accept={CUSTOMER_UPLOAD_ACCEPT} disabled={uploading || enquiryLimitReached} className="absolute inset-0 w-full cursor-pointer opacity-0 focus-visible:outline-2" onChange={e => { void upload(e.target.files, art.id); e.target.value = ''; }} /></label><button className="min-h-11 text-sm underline" onClick={() => { setArtworks(old => old.filter(a => a.id !== art.id)); setZones(old => Object.fromEntries(Object.entries(old).map(([n, z]) => [n, { ...z, art: z.art === art.id ? '' : z.art }]))); }}>Remove</button></div></div></div>)}
           {Object.keys(zones).map(name => <label key={name} className="block text-sm">Artwork for {name} *<select className={field} value={zones[name].art} onChange={e => setZones({ ...zones, [name]: { ...zones[name], art: e.target.value } })}><option value="">Assign a design</option>{artworks.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>)}
         </div>}
         {step === 5 && <form id="custom-review" onSubmit={submit} className="space-y-6">
@@ -1233,7 +1270,7 @@ function CustomStudio({
           )}
         </form>}
         {error && <div role="alert" className="mt-6 border-l-2 border-red-700 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>}
-        <div className="mt-9 flex flex-wrap justify-between gap-4 border-t border-stone-200 pt-6"><button disabled={step === 0 || uploading} className={`${outline} disabled:cursor-not-allowed disabled:text-stone-500`} onClick={() => go(step - 1)}>Back</button>{step < 5 ? <button disabled={uploading} className={button} onClick={() => { const message = validate(step); if (message) setError(message); else go(step + 1); }}>Continue <Icon name="arrow" /></button> : <button disabled={uploading} type="submit" form="custom-review" className={button}>{uploading ? 'Saving enquiry…' : 'Submit Custom Enquiry'} <Icon name="arrow" /></button>}</div>
+        <div className="mt-9 flex flex-wrap justify-between gap-4 border-t border-stone-200 pt-6"><button disabled={step === 0 || uploading} className={`${outline} disabled:cursor-not-allowed disabled:text-stone-500`} onClick={() => go(step - 1)}>Back</button>{step < 5 ? <button disabled={uploading || enquiryLimitReached} className={`${button} disabled:cursor-not-allowed disabled:bg-stone-500`} onClick={() => { const message = validate(step); if (message) setError(message); else go(step + 1); }}>Continue <Icon name="arrow" /></button> : <button disabled={uploading || enquiryLimitReached} type="submit" form="custom-review" className={`${button} disabled:cursor-not-allowed disabled:bg-stone-500`}>{uploading ? 'Saving enquiry…' : 'Submit Custom Enquiry'} <Icon name="arrow" /></button>}</div>
         </>}
       </div>
     </div>
@@ -2068,7 +2105,7 @@ function ProductPurchase({
 type Filters = { price: string; size: string; colour: string; stock: boolean };
 const emptyFilters: Filters = { price: 'Any price', size: 'Any size', colour: 'Any colour', stock: false };
 const displayCategory = (cat: string) => cat === 'All' ? 'All Products' : cat === 'Mouse pads' ? 'Mouse Pads' : cat;
-function FilterPanel({ productList, category, changeCategory, filters, change, reset }: { productList: Product[]; category: string; changeCategory: (c: string) => void; filters: Filters; change: (f: Filters) => void; reset: () => void }) {
+function FilterPanel({ productList, categoryTabs, category, changeCategory, filters, change, reset }: { productList: Product[]; categoryTabs: string[]; category: string; changeCategory: (c: string) => void; filters: Filters; change: (f: Filters) => void; reset: () => void }) {
   const options = [
     { key: 'price' as const, title: 'Price range', values: ['Any price', 'Under ₹700', '₹700–₹1,200', 'Over ₹1,200'] },
     ...(['All', 'T-shirts', 'Pants'].includes(category) ? [{ key: 'size' as const, title: 'Clothing size', values: ['Any size', 'XS', 'S', 'M', 'L', 'XL', 'XXL'] }] : []),
@@ -2076,7 +2113,7 @@ function FilterPanel({ productList, category, changeCategory, filters, change, r
   ];
   return <div className="space-y-7 text-sm">
     <div className="flex items-center justify-between"><h3 className="font-medium">Refine your everyday</h3><button onClick={reset} className="min-h-11 underline underline-offset-4">Reset</button></div>
-    <fieldset className="border-t border-stone-200 pt-5"><legend className="font-medium">Category</legend><div className="mt-2">{categories.map(cat => <label key={cat} className="flex min-h-11 cursor-pointer items-center gap-3"><input type="radio" name="category-filter" checked={cat === category} onChange={() => changeCategory(cat)} className="h-4 w-4 accent-stone-800" />{displayCategory(cat)}<span className="ml-auto text-xs text-stone-600">{productList.filter(p => cat === 'All' || p.category === cat).length}</span></label>)}</div></fieldset>
+    <fieldset className="border-t border-stone-200 pt-5"><legend className="font-medium">Category</legend><div className="mt-2">{categoryTabs.map(cat => <label key={cat} className="flex min-h-11 cursor-pointer items-center gap-3"><input type="radio" name="category-filter" checked={cat === category} onChange={() => changeCategory(cat)} className="h-4 w-4 accent-stone-800" />{displayCategory(cat)}<span className="ml-auto text-xs text-stone-600">{productList.filter(p => cat === 'All' || p.category === cat).length}</span></label>)}</div></fieldset>
     {options.map(option => <label key={option.key} className="block border-t border-stone-200 pt-5 font-medium">{option.title}<select value={filters[option.key]} onChange={e => change({ ...filters, [option.key]: e.target.value })} className="mt-3 min-h-12 w-full border border-stone-300 bg-transparent px-3 font-normal focus-visible:ring-2 focus-visible:ring-stone-600">{option.values.map(v => <option key={v}>{v}</option>)}</select></label>)}
     <fieldset className="border-t border-stone-200 pt-5"><legend className="font-medium">Availability</legend><label className="mt-2 flex min-h-11 cursor-pointer items-center gap-3"><input type="checkbox" checked={filters.stock} onChange={e => change({ ...filters, stock: e.target.checked })} className="h-4 w-4 accent-stone-800" />In stock only</label></fieldset>
     <p className="text-xs leading-6 text-stone-600">Live collection synced with MANOC Admin &amp; Pricing Engine.</p>
@@ -2115,6 +2152,7 @@ function StorefrontApp() {
   const returnAfterAuthRef = useRef<Page | null>(null);
   const [catalogProducts, setCatalogProducts] = useState<Product[]>([]);
   const [apiDesigns, setApiDesigns] = useState<ApiDesign[]>([]);
+  const [apiCategories, setApiCategories] = useState<ApiCategory[]>([]);
   const [publicSettings, setPublicSettings] = useState<PublicSettings | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [catalogError, setCatalogError] = useState('');
@@ -2123,7 +2161,7 @@ function StorefrontApp() {
     setCatalogLoading(true);
     setCatalogError('');
     try {
-      const [settingsRes, prodRes, designsRes] = await Promise.all([
+      const [settingsRes, prodRes, designsRes, categoriesRes] = await Promise.all([
         fetchPublicSettings().catch(() => null),
         fetchProducts({ limit: 50 }),
         fetchDesigns(),
@@ -2132,6 +2170,7 @@ function StorefrontApp() {
       if (settingsRes) setPublicSettings(settingsRes);
       setCatalogProducts(prodRes.items.map(mapApiProductCardToUiProduct));
       setApiDesigns(designsRes);
+      setApiCategories(categoriesRes);
     } catch (err) {
       setCatalogError(
         err instanceof ApiError
@@ -2148,6 +2187,78 @@ function StorefrontApp() {
   }, []);
 
   const shippingCfg = publicSettings?.shipping ?? defaultShippingConfig;
+  const homepageCfg = {
+    announcementText:
+      publicSettings?.homepage?.announcementText || 'Made for everyday. Made to be yours.',
+    announcementRightText:
+      publicSettings?.homepage?.announcementRightText ??
+      `Free shipping on orders ${money(shippingCfg.freeShippingThreshold)}+`,
+    heroEyebrow: publicSettings?.homepage?.heroEyebrow || 'THE EVERYDAY COLLECTION',
+    heroHeadingLine1: publicSettings?.homepage?.heroHeadingLine1 || 'Everyday pieces.',
+    heroHeadingItalic: publicSettings?.homepage?.heroHeadingItalic || 'Uniquely you.',
+    heroSubtitle:
+      publicSettings?.homepage?.heroSubtitle ||
+      'Original fashion. Personal prints. Discover your next favourite tee, or bring your own artwork to life.',
+    heroCtaLabel: publicSettings?.homepage?.heroCtaLabel || 'Shop Collection',
+    heroImageUrl: publicSettings?.homepage?.heroImageUrl || '/images/manoc-printed-campaign.png',
+    heroBadgeText: publicSettings?.homepage?.heroBadgeText || 'WEAR YOUR POINT OF VIEW.',
+  };
+  const defaultCategoryCaptions: Record<string, string> = {
+    'T-shirts': 'Your new daily uniform',
+    Pants: 'Room to move. Made to live in.',
+    'Mouse pads': 'A little personality for your desk',
+    Mugs: 'Make your morning a little more you',
+  };
+  const storefrontCategories = apiCategories.length
+    ? apiCategories.map((cat) => {
+        const filterName = normalizeCategoryLabel(cat.name);
+        return {
+          key: cat.id,
+          label: cat.name === 'Mouse pads' ? 'Mouse Pads' : cat.name,
+          filterName,
+          caption:
+            cat.description?.trim() ||
+            defaultCategoryCaptions[filterName] ||
+            `Explore MANOC ${cat.name.toLowerCase()}`,
+          image:
+            cat.imageAsset?.publicUrl ||
+            catalogProducts.find((p) => p.category === filterName)?.imageUrl ||
+            '',
+        };
+      })
+    : [
+        {
+          key: 't-shirts',
+          label: 'T-shirts',
+          filterName: 'T-shirts',
+          caption: defaultCategoryCaptions['T-shirts'],
+          image: catalogProducts.find((p) => p.category === 'T-shirts')?.imageUrl ?? '',
+        },
+        {
+          key: 'pants',
+          label: 'Pants',
+          filterName: 'Pants',
+          caption: defaultCategoryCaptions.Pants,
+          image: catalogProducts.find((p) => p.category === 'Pants')?.imageUrl ?? '',
+        },
+        {
+          key: 'mouse-pads',
+          label: 'Mouse Pads',
+          filterName: 'Mouse pads',
+          caption: defaultCategoryCaptions['Mouse pads'],
+          image: catalogProducts.find((p) => p.category === 'Mouse pads')?.imageUrl ?? '',
+        },
+        {
+          key: 'mugs',
+          label: 'Mugs',
+          filterName: 'Mugs',
+          caption: defaultCategoryCaptions.Mugs,
+          image: catalogProducts.find((p) => p.category === 'Mugs')?.imageUrl ?? '',
+        },
+      ];
+  const categoryTabs = apiCategories.length
+    ? ['All', ...Array.from(new Set(apiCategories.map((cat) => normalizeCategoryLabel(cat.name))))]
+    : categories;
   const readyDesigns = buildReadyDesigns(apiDesigns, catalogProducts);
 
   const [page, setPage] = useState<Page>('Home');
@@ -2721,7 +2832,7 @@ function StorefrontApp() {
     ...(['price', 'size', 'colour'] as const).filter(k => filters[k] !== emptyFilters[k]).map(k => ({ label: filters[k], clear: () => setFilters(f => ({ ...f, [k]: emptyFilters[k] })) })),
     ...(filters.stock ? [{ label: 'In stock', clear: () => setFilters(f => ({ ...f, stock: false })) }] : []),
   ];
-  const filterPanel = <FilterPanel productList={catalogProducts} category={category} changeCategory={changeCategory} filters={filters} change={setFilters} reset={resetFilters} />;
+  const filterPanel = <FilterPanel productList={catalogProducts} categoryTabs={categoryTabs} category={category} changeCategory={changeCategory} filters={filters} change={setFilters} reset={resetFilters} />;
   function productOptions(product: Product) {
     return <ProductPurchase key={`${product.id}-${product.detailedLoaded ? 'full' : 'card'}`} product={product}
       onAdd={(price, chosenSize, colour, quantity, stock, variantId) => add(product.id, product.name, price, chosenSize, colour, quantity, stock, variantId)}
@@ -2742,7 +2853,7 @@ function StorefrontApp() {
     </article>;
   }
   return <div className="min-h-screen overflow-x-hidden bg-[#faf9f6] font-sans text-[#242622] selection:bg-[#d8d6c5]">
-    <div className="flex min-h-8 items-center justify-center bg-[#292d26] px-4 py-2 text-center text-xs tracking-wide text-white">Made for everyday. Made to be yours. <span className="mx-3 hidden sm:inline">—</span><span className="hidden sm:inline">Free shipping on orders {money(shippingCfg.freeShippingThreshold)}+</span></div>
+    <div className="flex min-h-8 items-center justify-center bg-[#292d26] px-4 py-2 text-center text-xs tracking-wide text-white">{homepageCfg.announcementText}{homepageCfg.announcementRightText ? <><span className="mx-3 hidden sm:inline">—</span><span className="hidden sm:inline">{homepageCfg.announcementRightText}</span></> : null}</div>
     <header className="relative z-20 border-b border-stone-200 bg-[#faf9f6]">
       <div className="mx-auto flex h-22 max-w-[1500px] items-center justify-between gap-8 px-5 md:px-10 lg:px-16">
         <button onClick={() => navigate('Home')} aria-label="MANOC home" className="min-h-11 text-[33px] font-black tracking-[-2px]">MANOC<span className="ml-0.5 align-top text-sm">®</span></button>
@@ -2902,29 +3013,24 @@ function StorefrontApp() {
       {page === 'Home' && <>
         <section className="relative mx-auto grid min-h-[560px] max-w-[1600px] bg-[#e8e5dd] md:min-h-[590px] md:grid-cols-[44%_56%]">
           <div className="relative z-10 flex flex-col items-start justify-center px-6 py-14 md:pl-10 lg:pl-16 xl:pl-24">
-            <p className="mb-6 flex items-center gap-3 text-xs font-medium tracking-[0.19em]"><span className="h-px w-7 bg-[#4b5043]" /> THE EVERYDAY COLLECTION</p>
-            <h1 className="text-6xl font-medium leading-[1.02] tracking-[-3.5px] md:text-[68px] xl:text-[82px]">Everyday pieces.<br /><span className="font-serif italic font-normal">Uniquely you.</span></h1>
-            <p className="mt-6 max-w-80 text-sm leading-7 text-stone-600">Original fashion. Personal prints. Discover your next favourite tee, or bring your own artwork to life.</p>
-            <button className={`${button} mt-8`} onClick={() => navigate('Shop')}>Shop Collection <Icon name="arrow" /></button>
+            <p className="mb-6 flex items-center gap-3 text-xs font-medium tracking-[0.19em]"><span className="h-px w-7 bg-[#4b5043]" /> {homepageCfg.heroEyebrow}</p>
+            <h1 className="text-6xl font-medium leading-[1.02] tracking-[-3.5px] md:text-[68px] xl:text-[82px]">{homepageCfg.heroHeadingLine1}<br /><span className="font-serif italic font-normal">{homepageCfg.heroHeadingItalic}</span></h1>
+            <p className="mt-6 max-w-80 text-sm leading-7 text-stone-600">{homepageCfg.heroSubtitle}</p>
+            <button className={`${button} mt-8`} onClick={() => navigate('Shop')}>{homepageCfg.heroCtaLabel} <Icon name="arrow" /></button>
             <button className="mt-4 flex min-h-11 items-center gap-3 border-b border-stone-500 text-sm focus-visible:ring-2" onClick={() => navigate('Customise Your Design')}>Create Your Own <Icon name="arrow" className="h-4 w-4" /></button>
             <p className="mt-1 max-w-80 text-sm leading-6 text-stone-600">Your artwork → enquiry → quotation → accept → order.</p>
             <button className="mt-3 flex min-h-11 items-center gap-3 border-b border-stone-500 text-sm focus-visible:ring-2" onClick={() => navigate('Explore Designs')}>Explore Designs <Icon name="arrow" className="h-4 w-4" /></button>
             <p className="mt-1 max-w-80 text-sm leading-6 text-stone-600">Our designs → choose variants → cart → COD checkout.</p>
           </div>
-          <div className="relative min-h-[340px] md:min-h-full"><Photo src="/images/manoc-printed-campaign.png" alt="Two models in ivory botanical-print and charcoal graphic T-shirts in a sunlit courtyard" className="absolute h-full w-full object-cover object-[64%_center]" /><div className="absolute bottom-7 right-7 bg-[#292d26] px-4 py-2 text-xs tracking-[0.16em] text-white">WEAR YOUR POINT OF VIEW.</div></div>
+          <div className="relative min-h-[340px] md:min-h-full"><Photo src={homepageCfg.heroImageUrl} alt={`${homepageCfg.heroHeadingLine1} ${homepageCfg.heroHeadingItalic}`} className="absolute h-full w-full object-cover object-[64%_center]" />{homepageCfg.heroBadgeText ? <div className="absolute bottom-7 right-7 bg-[#292d26] px-4 py-2 text-xs tracking-[0.16em] text-white">{homepageCfg.heroBadgeText}</div> : null}</div>
         </section>
         <div className="grid grid-cols-2 gap-5 border-b border-stone-200 px-6 py-6 text-xs tracking-wide md:grid-cols-4 lg:px-16">{['Thoughtfully made', 'Premium, everyday comfort', 'Your design. Our craft.', `Free shipping over ${money(shippingCfg.freeShippingThreshold)}`].map((text, i) => <div key={text} className="flex items-center justify-center gap-3"><span className="text-lg">{['◇', '✧', '↗', '↗'][i]}</span>{text}</div>)}</div>
         <section className="mx-auto max-w-[1440px] px-5 py-16 md:px-10 lg:px-16 lg:py-20">
           <div className="mb-8"><p className="mb-3 text-xs tracking-[0.18em] text-stone-600">FIND YOUR EVERYDAY</p><h2 className="text-3xl font-medium tracking-tight md:text-4xl">Four ways to make it yours.</h2></div>
           <div className="grid grid-cols-2 gap-5 lg:grid-cols-4 lg:gap-7">
-            {[
-              { name: 'T-shirts', caption: 'Your new daily uniform', image: catalogProducts.find((p) => p.category === 'T-shirts')?.imageUrl ?? '' },
-              { name: 'Pants', caption: 'Room to move. Made to live in.', image: catalogProducts.find((p) => p.category === 'Pants')?.imageUrl ?? '' },
-              { name: 'Mouse pads', caption: 'A little personality for your desk', image: catalogProducts.find((p) => p.category === 'Mouse pads')?.imageUrl ?? '' },
-              { name: 'Mugs', caption: 'Make your morning a little more you', image: catalogProducts.find((p) => p.category === 'Mugs')?.imageUrl ?? '' },
-            ].map(cat => <button key={cat.name} onClick={() => navigate('Shop', cat.name)} className="group min-w-0 text-left focus-visible:outline-2 focus-visible:outline-offset-4">
-              <div className="aspect-[4/3.7] overflow-hidden bg-stone-200"><Photo src={cat.image} alt={`Explore MANOC ${cat.name.toLowerCase()}`} className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105 motion-reduce:transform-none motion-reduce:transition-none" /></div>
-              <div className="mt-4 flex min-h-11 items-center justify-between gap-3"><h3 className="text-xl font-medium tracking-tight">{cat.name === 'Mouse pads' ? 'Mouse Pads' : cat.name}</h3><Icon name="arrow" /></div>
+            {storefrontCategories.map(cat => <button key={cat.key} onClick={() => navigate('Shop', cat.filterName)} className="group min-w-0 text-left focus-visible:outline-2 focus-visible:outline-offset-4">
+              <div className="aspect-[4/3.7] overflow-hidden bg-stone-200"><Photo src={cat.image} alt={`Explore MANOC ${cat.label.toLowerCase()}`} className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105 motion-reduce:transform-none motion-reduce:transition-none" /></div>
+              <div className="mt-4 flex min-h-11 items-center justify-between gap-3"><h3 className="text-xl font-medium tracking-tight">{cat.label}</h3><Icon name="arrow" /></div>
               <p className="mt-1 text-sm leading-6 text-stone-600">{cat.caption}</p>
             </button>)}
           </div>
@@ -2971,9 +3077,33 @@ function StorefrontApp() {
       </>}
 
       {(page === 'Shop' || page === 'Categories') && <section className="mx-auto max-w-[1440px] px-5 py-14 md:px-10 lg:px-16">
-        <nav aria-label="Breadcrumb" className="mb-7 flex items-center gap-3 text-xs text-stone-600"><button className="min-h-11 hover:underline" onClick={() => navigate('Home')}>HOME</button><span>/</span><span>SHOP {category !== 'All' ? `/ ${category.toUpperCase()}` : ''}</span></nav>
+        <nav aria-label="Breadcrumb" className="mb-7 flex items-center gap-3 text-xs text-stone-600"><button className="min-h-11 hover:underline" onClick={() => navigate('Home')}>HOME</button><span>/</span><span>{page === 'Categories' ? 'CATEGORIES' : 'SHOP'} {category !== 'All' ? `/ ${category.toUpperCase()}` : ''}</span></nav>
+        {page === 'Categories' && (
+          <div className="mb-12 grid grid-cols-2 gap-5 border-b border-stone-200 pb-12 lg:grid-cols-4 lg:gap-7">
+            {storefrontCategories.map((cat) => (
+              <button
+                key={cat.key}
+                onClick={() => changeCategory(cat.filterName)}
+                className="group min-w-0 text-left focus-visible:outline-2 focus-visible:outline-offset-4"
+              >
+                <div className={`aspect-[4/3.4] overflow-hidden bg-stone-200 ${category === cat.filterName ? 'ring-2 ring-[#292d26]' : ''}`}>
+                  <Photo
+                    src={cat.image}
+                    alt={`Explore MANOC ${cat.label.toLowerCase()}`}
+                    className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105 motion-reduce:transform-none motion-reduce:transition-none"
+                  />
+                </div>
+                <div className="mt-3 flex items-center justify-between gap-2">
+                  <h2 className="text-lg font-medium tracking-tight">{cat.label}</h2>
+                  <Icon name="arrow" />
+                </div>
+                <p className="mt-1 text-xs leading-5 text-stone-600">{cat.caption}</p>
+              </button>
+            ))}
+          </div>
+        )}
         <div className="flex items-end justify-between gap-8"><div><p className="mb-4 text-xs tracking-[0.18em] text-stone-600">THE MANOC COLLECTION</p><h1 className="text-4xl font-medium tracking-tight md:text-5xl">{displayCategory(category)}<span className="font-serif italic font-normal">, uniquely you.</span></h1><p className="mt-5 max-w-xl text-sm leading-7 text-stone-600">{category === 'T-shirts' ? 'Easy silhouettes. Everyday comfort. Find the tee you’ll reach for on repeat.' : category === 'Pants' ? 'Relaxed shapes, thoughtful details. The foundation of your daily uniform.' : category === 'Mugs' ? 'For your first coffee, your afternoon pause, and everything in between.' : category === 'Mouse pads' ? 'A considered workspace starts with the little things. Make your desk your own.' : 'Considered clothing and everyday objects. Find something that feels like you.'}</p></div><span className="hidden shrink-0 font-serif text-5xl italic text-stone-600 lg:block">Less, but better.</span></div>
-        <nav aria-label="Shop categories" className="mt-9 flex gap-2 overflow-x-auto border-b border-stone-200 pb-5">{categories.map(cat => <a href={`#shop/${cat.toLowerCase().replace(/ /g, '-')}`} key={cat} onClick={() => changeCategory(cat)} aria-current={category === cat ? 'page' : undefined} className={`inline-flex min-h-11 shrink-0 items-center px-5 text-sm focus-visible:ring-2 ${category === cat ? 'bg-[#292d26] text-white' : 'hover:bg-stone-200'}`}>{displayCategory(cat)}</a>)}</nav>
+        <nav aria-label="Shop categories" className="mt-9 flex gap-2 overflow-x-auto border-b border-stone-200 pb-5">{categoryTabs.map(cat => <a href={`#shop/${cat.toLowerCase().replace(/ /g, '-')}`} key={cat} onClick={() => changeCategory(cat)} aria-current={category === cat ? 'page' : undefined} className={`inline-flex min-h-11 shrink-0 items-center px-5 text-sm focus-visible:ring-2 ${category === cat ? 'bg-[#292d26] text-white' : 'hover:bg-stone-200'}`}>{displayCategory(cat)}</a>)}</nav>
         <div className="my-6 flex flex-wrap items-center justify-between gap-4">
           <label className="flex min-h-12 w-full items-center gap-3 border border-stone-300 px-4 md:max-w-sm"><Icon name="search" /><input aria-label="Search the collection" type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Find your next favourite…" className="min-h-11 min-w-0 flex-1 bg-transparent text-sm outline-none focus-visible:ring-2" /></label>
           <div className="flex w-full items-center justify-between gap-3 md:w-auto"><button className="flex min-h-11 items-center gap-3 border border-stone-300 px-4 text-sm lg:hidden" onClick={() => setFilterOpen(true)}>Filters {activeFilters.length > 0 && `(${activeFilters.length})`}<Icon name="plus" /></button><label className="flex items-center gap-2 text-sm"><span className="text-stone-600">Sort by</span><select aria-label="Sort products" value={sort} onChange={e => setSort(e.target.value)} className="min-h-11 max-w-52 bg-transparent px-2 focus-visible:ring-2">{['Popularity', 'Newest', 'Price: low to high', 'Price: high to low'].map(s => <option key={s}>{s}</option>)}</select></label></div>
@@ -3011,7 +3141,9 @@ function StorefrontApp() {
           productList={catalogProducts}
           isAuthenticated={Boolean(authUser)}
           authLoading={authLoading}
+          activeEnquiryCount={countActiveEnquiries(serverEnquiries)}
           defaultContact={authUser ? { name: authUser.name, email: authUser.email } : undefined}
+          onViewEnquiries={() => openPage('My Enquiries')}
           onLoginRequired={() => {
             returnAfterAuthRef.current = 'Customise Your Design';
             openPage('Login');
@@ -3053,7 +3185,7 @@ function StorefrontApp() {
     <footer className="mx-auto max-w-[1440px] px-6 py-12 lg:px-16">
       <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr]">
         <div><button onClick={() => navigate('Home')} className="min-h-11 text-4xl font-black tracking-[-2px]">MANOC®</button><p className="mt-4 text-sm leading-7 text-stone-600">Everyday essentials.<br />Endless possibilities.</p></div>
-        <div><h3 className="mb-4 text-xs font-semibold tracking-widest">EXPLORE</h3>{['Shop all', 'T-shirts', 'Pants', 'Mouse pads', 'Mugs'].map(c => <button key={c} onClick={() => navigate('Shop', c === 'Shop all' ? 'All' : c)} className="block min-h-11 text-sm text-stone-600 hover:text-black">{c}</button>)}</div>
+        <div><h3 className="mb-4 text-xs font-semibold tracking-widest">EXPLORE</h3>{categoryTabs.map(c => <button key={c} onClick={() => navigate('Shop', c)} className="block min-h-11 text-sm text-stone-600 hover:text-black">{c === 'All' ? 'Shop all' : displayCategory(c)}</button>)}</div>
         <div><h3 className="mb-4 text-xs font-semibold tracking-widest">MAKE IT PERSONAL</h3>
           <button className="block min-h-11 text-sm text-stone-600" onClick={() => openPage('Explore Designs')}>Explore Designs</button>
           <button className="block min-h-11 text-sm text-stone-600" onClick={() => navigate('Customise Your Design')}>Custom printing</button>

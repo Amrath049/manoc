@@ -24,4 +24,8 @@ export class UpdateAdminSettingsDto {
   @IsOptional()
   @IsObject()
   notifications?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsObject()
+  homepage_banner?: Record<string, unknown>;
 }

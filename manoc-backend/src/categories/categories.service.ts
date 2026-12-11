@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
-import { ProductStatus } from '../common/enums/domain.enums';
+import { FileVisibility, ProductStatus, UploadStatus } from '../common/enums/domain.enums';
 import { CatalogCacheService } from '../common/services/catalog-cache.service';
 import { slugify } from '../common/utils/slug.util';
 import { PrismaService } from '../database/prisma.service';
@@ -83,12 +83,24 @@ export class CategoriesService {
     });
   }
 
+  private async validateCategoryImage(imageAssetId?: string | null) {
+    if (!imageAssetId) return;
+    const asset = await this.prisma.fileAsset.findUnique({ where: { id: imageAssetId } });
+    if (!asset || asset.uploadStatus !== UploadStatus.UPLOADED) {
+      throw new BadRequestException('Category image asset must be uploaded and confirmed first');
+    }
+    if (asset.visibility !== FileVisibility.PUBLIC) {
+      throw new BadRequestException('Category image asset must be public');
+    }
+  }
+
   async create(dto: CreateCategoryDto, actorUserId: string) {
     const slug = slugify(dto.slug || dto.name);
     if (dto.parentId) {
       const parent = await this.prisma.category.findUnique({ where: { id: dto.parentId } });
       if (!parent) throw new BadRequestException('Parent category does not exist');
     }
+    await this.validateCategoryImage(dto.imageAssetId);
 
     return this.prisma.$transaction(async (tx) => {
       const created = await tx.category.create({
@@ -100,6 +112,9 @@ export class CategoriesService {
           parentId: dto.parentId ?? null,
           isActive: dto.isActive ?? true,
           sortOrder: dto.sortOrder ?? 0,
+        },
+        include: {
+          imageAsset: { select: { id: true, publicUrl: true } },
         },
       });
 
@@ -126,6 +141,9 @@ export class CategoriesService {
     if (dto.parentId === id) {
       throw new BadRequestException('A category cannot be its own parent');
     }
+    if (dto.imageAssetId !== undefined) {
+      await this.validateCategoryImage(dto.imageAssetId);
+    }
 
     return this.prisma.$transaction(async (tx) => {
       const updated = await tx.category.update({
@@ -138,6 +156,9 @@ export class CategoriesService {
           ...(dto.parentId !== undefined ? { parentId: dto.parentId } : {}),
           ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
           ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
+        },
+        include: {
+          imageAsset: { select: { id: true, publicUrl: true } },
         },
       });
 

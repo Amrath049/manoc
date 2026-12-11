@@ -8,10 +8,12 @@ import {
 import { Prisma } from '@prisma/client';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import {
+  ACTIVE_ENQUIRY_STATUSES,
   EnquiryStatus,
   EnquiryType,
   FileCategory,
   FileVisibility,
+  MAX_ACTIVE_ENQUIRIES_PER_CUSTOMER,
   MessageType,
   ProductStatus,
   QuotationStatus,
@@ -334,6 +336,20 @@ export class EnquiriesService {
       (it.placements ?? []).map((p) => p.artworkFileAssetId),
     );
     const hasArtwork = artworkDtos.length > 0 || placementFileIds.length > 0;
+
+    if (user && user.role !== UserRole.ADMIN) {
+      const activeEnquiries = await this.prisma.enquiry.count({
+        where: {
+          customerId: user.id,
+          status: { in: ACTIVE_ENQUIRY_STATUSES },
+        },
+      });
+      if (activeEnquiries >= MAX_ACTIVE_ENQUIRIES_PER_CUSTOMER) {
+        throw new BadRequestException(
+          `You have reached the maximum of ${MAX_ACTIVE_ENQUIRIES_PER_CUSTOMER} active enquiries. Complete, cancel, or wait for resolution on an existing enquiry before submitting a new one.`,
+        );
+      }
+    }
 
     if (dto.enquiryType === EnquiryType.CUSTOM_DESIGN || hasArtwork) {
       if (!user) {
